@@ -51,7 +51,7 @@ Status values: `Accepted` · `Proposed` (awaiting user confirmation) · `Superse
   check relevant Issues; reference them in commits/PRs (`Refs #n`, `Fixes #n`); verify against
   acceptance criteria before closing; never push unverified/broken builds — run checks first
   and summarise what was verified against which issue.
-- **Current blocker:** GitHub CLI (`gh`) not installed on the dev machine and the repo is
+- **Update 2026-11-29:** `gh` installed and authenticated; MVP issues #1–#12 created. Former blocker: `gh` not installed and the repo is
   private, so Issues cannot be read yet. Until `gh` is authenticated, proposed issues are kept
   in `ISSUES_BACKLOG.md` and nothing is pushed without user approval.
 
@@ -112,3 +112,44 @@ Status values: `Accepted` · `Proposed` (awaiting user confirmation) · `Superse
   checked empirically against v3.08 and recorded here.
 - **Local dev host note:** Docker Desktop on Windows uses a Linux VM, so the server
   container works on all three host OSes. CI runs it on `ubuntu-latest`.
+- **Update 2026-11-29 (verified empirically):** port wiring changed from af_packet/veth to
+  **memif** (`--vdev=net_memif0,role=server,...` and `net_memif1,role=client` on the same
+  socket). Reasons: under x86_64 emulation on ARM64 hosts, af_packet fails
+  (`PACKET_VERSION: Protocol not available`), whereas memif is pure userspace and gives a real
+  port 0 → port 1 loopback. Verified flags for v3.08:
+  `t-rex-64 -i --software -c 1 --iom 0 --cfg /etc/trex_cfg.yaml`, container `--privileged`.
+  The official v3.08 build reports `version: v3.08, mode: STL, port_count: 2`.
+- **ARM64 hosts:** TRex is x86_64-only. `scripts/trex_test_server.py` registers QEMU binfmt
+  (`tonistiigi/binfmt --install amd64`) when needed. Startup takes ~35 s emulated; functional,
+  not for performance.
+- **Tooling:** `scripts/trex_test_server.py` (build/start/stop/logs/export-client) is the single
+  cross-platform entry point used by developers and CI. It runs Docker only, never TRex.
+
+## D-010 — Load the official client with pip `pyzmq` + `scapy` (cross-platform client)
+- **Date:** 2026-11-29 · **Status:** Accepted
+- **Problem (verified on Windows ARM64):** the client's vendored `external_libs` are
+  Linux-only. `pyzmq-ctypes` loads a bundled `libzmq.so`, and `scapy-2.4.3` fails to import on
+  Windows (`cannot import name 'get_working_if'`).
+- **Decision:** `trex_gui.adapter.trex_loader` lets TRex's own loader run, then removes only
+  those two vendored paths and uses the pip packages from the `[trex]` extra (`pyzmq>=26`,
+  `scapy>=2.6`; verified with pyzmq 27.3 and scapy 2.8.0). No TRex file is modified.
+  The same approach is used on every OS, so behaviour is consistent everywhere.
+- **Headless scapy:** scapy's route lookup is stubbed so `Ether()` without explicit MACs
+  doesn't query the GUI host's NICs (this fails on Windows without Npcap). TRex fills the source
+  MAC from the port configuration by default, so the GUI host's network settings are irrelevant.
+- **Pitfall (fixed):** never import pip `zmq` before TRex's loader evicts it. Re-importing a
+  C-extension package creates duplicate exception classes, so `except zmq.Again` stops matching
+  and the subscriber thread kills the process. The loader checks with `find_spec` and restores
+  already-loaded modules instead of re-importing them.
+- **Rejected:** patching TRex sources (breaks on upgrade); running the bridge only in
+  Linux/Docker (violates D-003); reimplementing the RPC protocol (see D-006).
+- **Risk:** newer scapy versions may diverge from what TRex's packet builder expects. The
+  integration tests (#11) cover building and transmitting a profile.
+
+## D-011 — STL profiles are executable code
+- **Date:** 2026-11-29 · **Status:** Accepted
+- **Fact:** `STLClient.add_profile()` on a `.py` profile imports and executes that file inside
+  the bridge process. This is how TRex works by design.
+- **Consequence:** the bridge only loads profile files from the local filesystem chosen by the
+  local user. It never accepts uploaded code from remote clients unless D-007's token-protected
+  remote mode is enabled and the user opts in. This is noted in the UI and the docs.

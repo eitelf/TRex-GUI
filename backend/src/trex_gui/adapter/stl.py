@@ -1,0 +1,377 @@
+"""Real adapter over the official TRex Stateless client (``trex.stl.api.STLClient``).
+
+Only ``@client_api`` methods of the client are used, plus read-only getters of the ``Port``
+objects returned by the ``get_port()`` client API (DECISIONS.md D-001).
+"""
+
+from __future__ import annotations
+
+import functools
+import os
+import time
+from collections.abc import Callable, Mapping, Sequence
+from typing import Any, TypeVar
+
+from .base import TrexAdapter
+from .errors import (
+    ApiTimeoutError,
+    ApiVersionMismatchError,
+    ConnectionFailedError,
+    InvalidProfileError,
+    InvalidStateError,
+    NotConnectedError,
+    PortNotAcquiredError,
+    PortOwnedError,
+    TrexGuiError,
+)
+from .models import (
+    ConnectionConfig,
+    Event,
+    EventSeverity,
+    GlobalStats,
+    PortInfo,
+    PortState,
+    PortStats,
+    ProfileRequest,
+    ServerInfo,
+    StartRequest,
+    StatsSnapshot,
+)
+from .trex_loader import load_stl_api
+
+T = TypeVar("T")
+
+# trex.common.trex_port.Port state constants (STATE_IDLE .. STATE_PCAP_TX)
+_PORT_STATES = {
+    0: PortState.IDLE,
+    1: PortState.STREAMS,
+    2: PortState.TRANSMITTING,
+    3: PortState.PAUSED,
+    4: PortState.TRANSMITTING,  # PCAP_TX
+}
+
+
+# --- pure mapping helpers (unit-tested without a server) -------------------------------
+def _num(d: Mapping[str, Any], key: str, default: float = 0) -> Any:
+    v = d.get(key, default)
+    return default if v is None else v
+
+
+def map_port_stats(port_id: int | None, d: Mapping[str, Any]) -> PortStats:
+    return PortStats(
+        port_id=port_id,
+        opackets=int(_num(d, "opackets")),
+        ipackets=int(_num(d, "ipackets")),
+        obytes=int(_num(d, "obytes")),
+        ibytes=int(_num(d, "ibytes")),
+        oerrors=int(_num(d, "oerrors")),
+        ierrors=int(_num(d, "ierrors")),
+        tx_pps=float(_num(d, "tx_pps")),
+        rx_pps=float(_num(d, "rx_pps")),
+        tx_bps=float(_num(d, "tx_bps")),
+        rx_bps=float(_num(d, "rx_bps")),
+        tx_bps_l1=float(_num(d, "tx_bps_L1")),
+        rx_bps_l1=float(_num(d, "rx_bps_L1")),
+        tx_util=float(_num(d, "tx_util")),
+        rx_util=float(_num(d, "rx_util")),
+    )
+
+
+def map_global_stats(d: Mapping[str, Any]) -> GlobalStats:
+    return GlobalStats(
+        cpu_util=float(_num(d, "cpu_util")),
+        rx_cpu_util=float(_num(d, "rx_cpu_util")),
+        tx_pps=float(_num(d, "tx_pps")),
+        rx_pps=float(_num(d, "rx_pps")),
+        tx_bps=float(_num(d, "tx_bps")),
+        rx_bps=float(_num(d, "rx_bps")),
+        rx_drop_bps=float(_num(d, "rx_drop_bps")),
+        queue_full=int(_num(d, "queue_full")),
+    )
+
+
+def map_stats(raw: Mapping[Any, Any], ports: Sequence[int]) -> StatsSnapshot:
+    return StatsSnapshot(
+        timestamp=time.time(),
+        global_=map_global_stats(raw.get("global", {})),
+        ports={pid: map_port_stats(pid, raw.get(pid, {})) for pid in ports},
+        total=map_port_stats(None, raw.get("total", {})),
+    )
+
+
+def _opt_str(v: Any) -> str | None:
+    if v is None:
+        return None
+    s = str(v).strip()
+    return None if s in ("", "-", "N/A", "none") else s
+
+
+def map_port_info(
+    port_id: int,
+    info: Mapping[str, Any],
+    *,
+    owner: str | None,
+    acquired: bool,
+    state: int | None,
+    service_mode: bool,
+    stream_count: int,
+) -> PortInfo:
+    link = info.get("link")
+    speed = info.get("speed")
+    return PortInfo(
+        port_id=port_id,
+        driver=_opt_str(info.get("driver")),
+        description=_opt_str(info.get("description")),
+        speed_gbps=float(speed) if isinstance(speed, int | float) else None,
+        link_up=None if link not in ("UP", "DOWN") else link == "UP",
+        owner=_opt_str(owner),
+        acquired=acquired,
+        state=_PORT_STATES.get(state, PortState.UNKNOWN)
+        if state is not None
+        else PortState.UNKNOWN,
+        service_mode=service_mode,
+        src_mac=_opt_str(info.get("src_mac")),
+        src_ipv4=_opt_str(info.get("src_ipv4")),
+        stream_count=stream_count,
+    )
+
+
+def map_event(ev: Any) -> Event:
+    ev_type = str(getattr(ev, "ev_type", "info")).lower()
+    severity = (
+        EventSeverity.ERROR
+        if "err" in ev_type
+        else EventSeverity.WARNING
+        if "warn" in ev_type
+        else EventSeverity.INFO
+    )
+    return Event(
+        timestamp=time.time(),
+        severity=severity,
+        source=str(getattr(ev, "origin", "server")),
+        message=str(getattr(ev, "msg", ev)),
+    )
+
+
+def translate_error(exc: Exception) -> TrexGuiError:
+    """Map a TRex client exception onto the GUI's typed errors (by class name and message,
+    so this module does not need the TRex package at import time)."""
+    msg = str(getattr(exc, "msg", None) or exc).strip()
+    low = msg.lower()
+    names = {c.__name__ for c in type(exc).__mro__}
+    if "TRexTimeoutError" in names or "timeout" in low:
+        return ApiTimeoutError(msg)
+    if "mismatch between client and server versions" in low:
+        return ApiVersionMismatchError(msg)
+    if "failed to get server response" in low or "unable to connect" in low:
+        return ConnectionFailedError(msg)
+    if "not owned" in low or "not acquired" in low or "acquired ports" in low:
+        return PortNotAcquiredError(msg)
+    if "owned by" in low or "is already acquired" in low:
+        return PortOwnedError(msg)
+    if "profile" in low and ("load" in low or "file" in low or "not found" in low):
+        return InvalidProfileError(msg)
+    if "not connected" in low:
+        return NotConnectedError(msg)
+    return InvalidStateError(msg) if "state" in low else TrexGuiError(msg)
+
+
+def _translated(fn: Callable[..., T]) -> Callable[..., T]:
+    @functools.wraps(fn)
+    def wrapper(self: STLAdapter, *args: Any, **kwargs: Any) -> T:
+        try:
+            return fn(self, *args, **kwargs)
+        except TrexGuiError:
+            raise
+        except Exception as exc:  # TRexError and subclasses (and client-side bugs)
+            if type(exc).__name__.startswith("TRex"):
+                raise translate_error(exc) from exc
+            raise
+
+    return wrapper
+
+
+class STLAdapter(TrexAdapter):
+    def __init__(self, client_path: str | os.PathLike[str] | None = None) -> None:
+        self._client_path = client_path
+        self._client: Any = None
+        self._config: ConnectionConfig | None = None
+
+    # --- helpers ----------------------------------------------------------------------
+    def _c(self) -> Any:
+        if self._client is None or not self._client.is_connected():
+            raise NotConnectedError("not connected to a TRex server")
+        return self._client
+
+    def _all_ports(self) -> list[int]:
+        return list(range(self._c().get_port_count()))
+
+    # --- connection -------------------------------------------------------------------
+    @_translated
+    def connect(self, config: ConnectionConfig) -> ServerInfo:
+        api = load_stl_api(self._client_path)
+        if self._client is not None and self._client.is_connected():
+            self.disconnect()
+        client = api.STLClient(
+            username=config.username,
+            server=config.host,
+            sync_port=config.sync_port,
+            async_port=config.async_port,
+            verbose_level="error",
+            sync_timeout=config.sync_timeout,
+            async_timeout=config.async_timeout,
+        )
+        try:
+            client.connect()
+        except Exception as exc:
+            err = translate_error(exc)
+            if type(err) in (TrexGuiError, ApiTimeoutError, InvalidStateError):
+                err = ConnectionFailedError(
+                    f"cannot connect to {config.host}:{config.sync_port}: {err.message}"
+                )
+            raise err from exc
+        self._client, self._config = client, config
+        return self.get_server_info()
+
+    @_translated
+    def disconnect(self, stop_traffic: bool = True, release_ports: bool = True) -> None:
+        if self._client is None:
+            return
+        try:
+            if self._client.is_connected():
+                self._client.disconnect(stop_traffic=stop_traffic, release_ports=release_ports)
+        finally:
+            self._client = None
+
+    def is_connected(self) -> bool:
+        return self._client is not None and bool(self._client.is_connected())
+
+    @_translated
+    def get_server_info(self) -> ServerInfo:
+        c = self._c()
+        ver = c.get_server_version() or {}
+        sysinfo = c.get_server_system_info() or {}
+        return ServerInfo(
+            host=self._config.host if self._config else "",
+            version=str(ver.get("version", "unknown")),
+            build_date=_opt_str(ver.get("build_date")),
+            mode=str(ver.get("mode", "STL")),
+            port_count=int(sysinfo.get("port_count", c.get_port_count())),
+            core_type=_opt_str(sysinfo.get("core_type")),
+            dp_core_count=sysinfo.get("dp_core_count"),
+        )
+
+    # --- ports ------------------------------------------------------------------------
+    @_translated
+    def get_ports(self) -> list[PortInfo]:
+        c = self._c()
+        ids = self._all_ports()
+        infos = c.get_port_info(ports=ids)
+        result = []
+        for pid, info in zip(ids, infos, strict=True):
+            port = c.get_port(pid)
+            streams = port.get_all_streams() if hasattr(port, "get_all_streams") else {}
+            result.append(
+                map_port_info(
+                    pid,
+                    info,
+                    owner=port.get_owner(),
+                    acquired=bool(port.is_acquired()),
+                    state=getattr(port, "state", None),
+                    service_mode=bool(port.is_service_mode_on()),
+                    stream_count=len(streams or {}),
+                )
+            )
+        return result
+
+    @_translated
+    def acquire(self, ports: Sequence[int], force: bool = False) -> None:
+        c = self._c()
+        if not force:
+            me = self._config.username if self._config else None
+            for pid in ports:
+                owner = _opt_str(c.get_port(pid).get_owner())
+                if owner and owner != me:
+                    raise PortOwnedError(f"port {pid} is owned by {owner!r}; use force to take it")
+        c.acquire(ports=list(ports), force=force)
+
+    @_translated
+    def release(self, ports: Sequence[int]) -> None:
+        self._c().release(ports=list(ports))
+
+    @_translated
+    def reset(self, ports: Sequence[int]) -> None:
+        self._c().reset(ports=list(ports))
+
+    @_translated
+    def set_service_mode(self, ports: Sequence[int], enabled: bool) -> None:
+        self._c().set_service_mode(ports=list(ports), enabled=enabled)
+
+    # --- traffic ----------------------------------------------------------------------
+    @_translated
+    def load_profile(self, request: ProfileRequest) -> None:
+        c = self._c()
+        if not os.path.isfile(request.path):
+            raise InvalidProfileError(f"profile file not found: {request.path}")
+        try:
+            c.add_profile(request.path, ports=list(request.ports), **request.tunables)
+        except Exception as exc:
+            if type(exc).__name__.startswith("TRex"):
+                err = translate_error(exc)
+                if type(err) is TrexGuiError:
+                    err = InvalidProfileError(err.message)
+                raise err from exc
+            # profile code itself raised (syntax error, bad tunable, ...)
+            raise InvalidProfileError(f"failed to load {request.path}: {exc}") from exc
+
+    @_translated
+    def remove_all_streams(self, ports: Sequence[int]) -> None:
+        self._c().remove_all_streams(ports=list(ports))
+
+    @_translated
+    def start(self, request: StartRequest) -> None:
+        self._c().start(
+            ports=list(request.ports),
+            mult=request.mult,
+            duration=request.duration,
+            force=request.force,
+        )
+
+    @_translated
+    def stop(self, ports: Sequence[int]) -> None:
+        self._c().stop(ports=list(ports))
+
+    @_translated
+    def pause(self, ports: Sequence[int]) -> None:
+        self._c().pause(ports=list(ports))
+
+    @_translated
+    def resume(self, ports: Sequence[int]) -> None:
+        self._c().resume(ports=list(ports))
+
+    @_translated
+    def update(self, ports: Sequence[int], mult: str, force: bool = False) -> None:
+        self._c().update(ports=list(ports), mult=mult, force=force)
+
+    # --- telemetry --------------------------------------------------------------------
+    @_translated
+    def get_stats(self, ports: Sequence[int] | None = None) -> StatsSnapshot:
+        c = self._c()
+        ids = self._all_ports() if ports is None else list(ports)
+        return map_stats(c.get_stats(ports=ids), ids)
+
+    @_translated
+    def clear_stats(self, ports: Sequence[int] | None = None) -> None:
+        c = self._c()
+        c.clear_stats(ports=self._all_ports() if ports is None else list(ports))
+
+    def pop_events(self) -> list[Event]:
+        if self._client is None:
+            return []
+        events = []
+        while self._client.has_events():
+            ev = self._client.pop_event()
+            if ev is None:
+                break
+            events.append(map_event(ev))
+        return events
