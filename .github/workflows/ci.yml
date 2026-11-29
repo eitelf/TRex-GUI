@@ -79,6 +79,24 @@ jobs:
           TREX_SERVER: 127.0.0.1
           TREX_CLIENT_PATH: ${{ github.workspace }}/.trex-client
         run: python -m pytest -m integration -q -W ignore tests/integration
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build UI and install Playwright
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+          npx playwright install --with-deps chromium
+      - name: UI end-to-end tests (browser -> bridge -> TRex)
+        working-directory: frontend
+        env:
+          E2E_TREX_HOST: 127.0.0.1
+          E2E_PYTHON: python
+          TREX_CLIENT_PATH: ${{ github.workspace }}/.trex-client
+        run: npm run e2e
       - name: TRex logs
         if: always()
         run: python scripts/trex_test_server.py logs

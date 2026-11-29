@@ -3,8 +3,8 @@
 An API-first web GUI for [Cisco TRex](https://github.com/cisco-system-traffic-generator/trex-core),
 starting with Stateless (STL) mode.
 
-> **Status:** early MVP. The adapter layer (fake and real STL), the bridge API and the Docker
-> test server are done. The UI views are in progress; see the
+> **Status:** MVP in progress. Done: adapter layer, bridge API, Docker test server, and the UI
+> for connecting, ports and STL traffic control. Next: live telemetry and the event log; see the
 > [issues](https://github.com/eitelf/TRex-GUI/issues).
 
 ## Architecture
@@ -74,6 +74,15 @@ cd frontend
 npm ci
 npm run dev        # http://127.0.0.1:5173, proxies /api to the bridge
 npm test && npm run lint && npm run typecheck && npm run build
+```
+
+Browser end-to-end tests (real browser, bridge and TRex; start the Docker test server first):
+
+```sh
+npx playwright install chromium   # once
+# Windows (PowerShell): $env:E2E_TREX_HOST="127.0.0.1"; $env:E2E_PYTHON="..ackend.venvScriptspython.exe"; $env:TREX_CLIENT_PATH="...trex-client"
+# macOS/Linux:          export E2E_TREX_HOST=127.0.0.1 E2E_PYTHON=../backend/.venv/bin/python TREX_CLIENT_PATH=../.trex-client
+npm run build && npm run e2e
 ```
 
 > **Windows note:** run npm from a path with an upper-case drive letter (`C:\...`). Vitest can

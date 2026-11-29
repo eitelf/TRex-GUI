@@ -24,3 +24,7 @@ Thumbs.db
 # Local Claude settings
 .claude/settings.local.json
 *.tsbuildinfo
+
+# Playwright
+test-results/
+playwright-report/

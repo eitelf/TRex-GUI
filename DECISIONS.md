@@ -174,3 +174,29 @@ Status values: `Accepted` · `Proposed` (awaiting user confirmation) · `Superse
 - **`trex-gui` CLI:** binds `127.0.0.1:8765`. A non-loopback bind requires `--allow-remote`
   and enforces a bearer token, generated if none is given (D-007). `--demo` uses the fake
   adapter. The built UI is served from `frontend/dist`, or from a packaged copy later.
+
+## D-013 — UI architecture for the MVP views (#5 #6 #7)
+- **Date:** 2026-11-29 · **Status:** Accepted
+- **State:** plain React state in `App.tsx` with props down to the panels. There's no state
+  library (Redux/Zustand); the app is small, and one owner of session, ports and selection
+  keeps data flow obvious. Revisit if the telemetry views (#9) need shared caches.
+- **Ports freshness:** the UI shows whichever port list is newer, REST (refreshed after every
+  command) or the WebSocket push. This avoids copying props into state in effects
+  (react-hooks lint).
+- **API types** are hand-written in `frontend/src/api/types.ts`. Drift is caught by
+  `backend/tests/test_frontend_contract.py`, which compares interface fields and error codes
+  with the bridge's OpenAPI schema. Rejected: an OpenAPI code generator (one more toolchain
+  for about 10 small types).
+- **Action guards:** `lib/portRules.ts` mirrors the STL rules (acquired ports only; start
+  needs streams; pause only while transmitting; etc.) to disable impossible actions, with a
+  tooltip giving the reason. The server stays authoritative and its errors are shown.
+- **Profiles are chosen by path**, resolved on the bridge host, not uploaded (D-011). The last
+  10 paths are remembered in localStorage.
+- **Distinct connection errors:** ZMQ connects lazily, so the STL adapter first does a plain
+  TCP reachability check of the RPC port. Refused or DNS failure becomes `connection_failed`.
+  No answer becomes `timeout`, as does TCP open with no RPC answer. A version mismatch keeps
+  `api_version_mismatch`. The probe waits at least 5 s, because Windows retries SYNs to a
+  closed port for about 2 s before reporting "refused".
+- **Testing:** Vitest + Testing Library run the real components on a fake bridge (mocked
+  `fetch` and WebSocket). Playwright e2e drives a real browser, the bridge and TRex in the CI
+  integration job (`frontend/e2e`).
