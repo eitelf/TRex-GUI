@@ -56,7 +56,7 @@ Status values: `Accepted` · `Proposed` (awaiting user confirmation) · `Superse
   in `ISSUES_BACKLOG.md` and nothing is pushed without user approval.
 
 ## D-005 — Licensing: keep MIT, do not vendor trex-core
-- **Date:** 2026-11-29 · **Status:** Proposed
+- **Date:** 2026-11-29 · **Status:** Accepted "for now" by user 2026-11-29
 - **Decision:** Keep the repo's MIT license. Do **not** vendor or redistribute trex-core
   client code; users point the GUI at their own TRex client package (shipped with every TRex
   release, `trex_client_v*.tar.gz` / `scripts/automation/trex_control_plane/interactive`).
@@ -65,7 +65,7 @@ Status values: `Accepted` · `Proposed` (awaiting user confirmation) · `Superse
   upstream license/NOTICE files first.
 
 ## D-006 — Proposed MVP stack: Python bridge + TypeScript web UI
-- **Date:** 2026-11-29 · **Status:** Proposed (awaiting user confirmation)
+- **Date:** 2026-11-29 · **Status:** Accepted by user 2026-11-29
 - **Decision:**
   - **Backend bridge:** Python ≥3.10, FastAPI + Uvicorn, pydantic v2. Reason: the official
     TRex client is Python, so a Python bridge uses it directly and keeps API-version handshake
@@ -84,7 +84,31 @@ Status values: `Accepted` · `Proposed` (awaiting user confirmation) · `Superse
   - *Browser → ZMQ directly:* impossible (browsers can't open ZMQ sockets).
 
 ## D-007 — Bridge binds to localhost by default
-- **Date:** 2026-11-29 · **Status:** Proposed
+- **Date:** 2026-11-29 · **Status:** Accepted (default; no objection 2026-11-29)
 - **Decision:** The bridge listens on `127.0.0.1` only by default; binding to other
   interfaces needs an explicit flag plus a token, because it can start real traffic on
   production lab equipment.
+
+## D-008 — MVP scope: Stateless (STL) first
+- **Date:** 2026-11-29 · **Status:** Accepted (user)
+- **Decision:** MVP implements STL only (`STLClient`). ASTF, EMU, captures and TPG come
+  later. The adapter interface is designed so an ASTF adapter can be added without changing
+  the UI's session/port/stats contracts.
+- **Impact:** backlog DRAFT-8 (ASTF) moved to post-MVP.
+
+## D-009 — Target TRex v3.08 (latest); test server runs in Docker
+- **Date:** 2026-11-29 · **Status:** Accepted (user: "latest version, no server, use docker")
+- **Facts checked 2026-11-29:** latest release on `trex-tgn.cisco.com/trex/release/` is
+  `v3.08`; the official `trexcisco/trex` Docker Hub image is stale (last pushed 2019, v2.x),
+  so it is **rejected**.
+- **Decision:** build our own test image (`docker/trex-server/`) from the official v3.08
+  release tarball. TRex runs in interactive software mode (`-i --software`) over a veth pair
+  bound via `--vdev=net_af_packet{0,1},iface=vethN` (documented "Linux interfaces" mode:
+  no NIC/PCI, no hugepages, ~1 Mpps limit — enough for API tests). The container needs root
+  inside it (raw sockets) and exposes 4501/4500.
+- **The same tarball provides the STL Python client** used by the bridge in tests (D-005:
+  not vendored in the repo, fetched at build/test time).
+- **Caveat:** TRex docs only describe v2.x behaviour for this mode; the exact flags must be
+  checked empirically against v3.08 and recorded here.
+- **Local dev host note:** Docker Desktop on Windows uses a Linux VM, so the server
+  container works on all three host OSes. CI runs it on `ubuntu-latest`.

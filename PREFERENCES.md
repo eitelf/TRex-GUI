@@ -16,14 +16,24 @@ silently drifting.
   work they belong to.
 - Ask before pushing when GitHub tooling isn't configured.
 
-## Commit style
+## Commit & push style (confirmed 2026-11-29)
 - Git identity: Frank Eitel. Commits end with the Claude co-author trailer.
-- _Open:_ Conventional Commits (`feat:`, `fix:`, `docs:` …)? — awaiting confirmation.
+- **Conventional Commits** (`feat:`, `fix:`, `docs:`, `test:`, `chore:`, `ci:` …), with
+  `Refs #n` / `Fixes #n` footers.
+- **Push whenever the work is successful, working code**: tests and checks pass first. No
+  separate approval needed per push.
+
+## Scope & stack (confirmed 2026-11-29)
+- Python bridge + React web UI (D-006). STL first, ASTF later (D-008).
+- Target the **latest TRex release** (v3.08 as of 2026-11-29). There's no lab server, so use
+  **Docker** for the test server (D-009).
+- MIT license, user supplies the TRex client "for now" (D-005).
 
 ## UI
-- _Open:_ theme (dark / light / follow OS), density (compact vs. comfortable) — awaiting
-  confirmation.
+- **Theme follows the OS setting by default** (`prefers-color-scheme`), with a manual
+  light/dark override (confirmed 2026-11-29).
+- _Open:_ density (compact vs. comfortable). Default to comfortable until stated.
 
 ## Testing depth
-- _Open:_ awaiting confirmation (proposed: unit + contract tests on every PR across all 3 OSes;
-  integration tests against a real TRex server in a Linux job).
+- Proposed (not objected to): unit + contract tests on every PR across all 3 OSes;
+  integration tests against TRex in Docker in a Linux CI job.
