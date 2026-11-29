@@ -297,3 +297,68 @@ def test_pgids_over_rest(client):
     client.post(f"{base}/traffic/profile", json={"path": "udp_pgid.py", "ports": [0]})
     client.post(f"{base}/traffic/start", json={"ports": [0]})
     assert [f["pg_id"] for f in client.get(f"{base}/stats/pgids").json()["flow"]] == [7, 8]
+
+
+# --- port groups (#21) ----------------------------------------------------------------------
+def test_default_port_groups_are_trex_pairs(client):
+    sid = add_server(client)
+    (s,) = client.get("/api/servers").json()
+    assert s["port_groups"] is None and s["effective_port_groups"] == []  # port count unknown
+    client.post(f"/api/servers/{sid}/connect")
+    (s,) = client.get("/api/servers").json()
+    assert s["effective_port_groups"] == [
+        {"name": "Ports 0↔1", "src": 0, "dst": 1, "bidirectional": True}
+    ]
+
+
+def test_define_validate_and_reset_port_groups(made):
+    def factory():
+        made.append(RecordingFake(port_count=4))
+        return made[-1]
+
+    with TestClient(create_app(factory, BridgeSettings())) as c:
+        sid = add_server(c)
+        c.post(f"/api/servers/{sid}/connect")
+        groups = [
+            {"name": "Uplink", "src": 0, "dst": 3, "bidirectional": False},
+            {"name": "Core", "src": 2, "dst": 1},
+        ]
+        r = c.put(f"/api/servers/{sid}/port-groups", json={"groups": groups})
+        assert r.status_code == 200, r.text
+        assert [g["name"] for g in r.json()["effective_port_groups"]] == ["Uplink", "Core"]
+        assert r.json()["port_groups"][1]["bidirectional"] is True  # default both directions
+
+        bad = {
+            "same port": [{"name": "x", "src": 1, "dst": 1}],
+            "port reused": [{"name": "a", "src": 0, "dst": 1}, {"name": "b", "src": 1, "dst": 2}],
+            "dup name": [{"name": "a", "src": 0, "dst": 1}, {"name": "A ", "src": 2, "dst": 3}],
+            "no such port": [{"name": "a", "src": 0, "dst": 7}],
+        }
+        for case, g in bad.items():
+            r = c.put(f"/api/servers/{sid}/port-groups", json={"groups": g})
+            assert r.status_code == 422, (case, r.text)
+        assert c.get("/api/servers").json()[0]["port_groups"][0]["name"] == "Uplink"  # unchanged
+
+        r = c.put(f"/api/servers/{sid}/port-groups", json={"groups": None})
+        assert r.json()["port_groups"] is None
+        assert [(g["src"], g["dst"]) for g in r.json()["effective_port_groups"]] == [(0, 1), (2, 3)]
+
+
+def test_port_groups_survive_server_edit(client):
+    sid = add_server(client)
+    client.put(
+        f"/api/servers/{sid}/port-groups", json={"groups": [{"name": "G", "src": 0, "dst": 1}]}
+    )
+    client.put(f"/api/servers/{sid}", json={"name": "Renamed", "host": "10.0.0.2"})
+    assert client.get("/api/servers").json()[0]["port_groups"][0]["name"] == "G"
+
+
+def test_profile_directions_over_api(client, made):
+    sid = connect(client)
+    client.post(f"/api/servers/{sid}/ports/acquire", json={"ports": [0, 1]})
+    r = client.post(
+        f"/api/servers/{sid}/traffic/profile",
+        json={"path": "imix.py", "ports": [1, 0], "directions": {"1": 0, "0": 1}},
+    )
+    assert r.status_code == 204, r.text
+    assert (made[-1]._ports[1].direction, made[-1]._ports[0].direction) == (0, 1)

@@ -52,6 +52,10 @@ const EXPLAIN: Partial<Record<ApiError["code"], { title: string; hint: string }>
     title: "Unauthorized",
     hint: "The bridge requires an API token.",
   },
+  invalid_port_group: {
+    title: "Invalid port group",
+    hint: "Every group needs a unique name and two different ports that exist; a port can be in one group only.",
+  },
   validation_error: {
     title: "Invalid input",
     hint: "Check the form values.",

@@ -75,6 +75,7 @@ class _Port:
     service_mode: bool = False
     stream_count: int = 0
     pgids: bool = False  # profile carries flow (pg_id 7) + latency (pg_id 8) streams
+    direction: int | None = None  # last profile direction loaded (#21)
     mult: str = "1"
     tx_pps: float = 0.0
     stop_at: float | None = None
@@ -244,6 +245,7 @@ class FakeTrexAdapter(TrexAdapter):
                 raise InvalidStateError(f"port {p.port_id} is transmitting")
         for p in self._owned(request.ports):
             p.stream_count += 1
+            p.direction = request.direction(p.port_id)
             p.pgids = p.pgids or "pgid" in request.path.lower()
             p.state = PortState.STREAMS
 

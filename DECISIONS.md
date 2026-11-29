@@ -433,3 +433,33 @@ Status values: `Accepted` · `Proposed` (awaiting user confirmation) · `Superse
   tooltip lists every line, and the per-port table is the table view, with matching color
   swatches. More than 8 ports fold into a neutral "Other ports" line; a 9th color is never
   generated.
+
+## D-021 — Traffic runs on port groups (source + destination), stored with the server (#21)
+- **Date:** 2026-11-29 · **Status:** Accepted (user request and answers)
+- **Model:** a port group is `{name, src, dst, bidirectional}`. TRex tests always use a pair,
+  so the GUI has no single-port traffic: the Traffic Profile page shows one traffic card per
+  group, and every action (load, start, pause, resume, update, remove streams) works on the
+  group. Stop works on any running port of the group, owned or not (D-018).
+- **Defaults:** TRex's own pairs 0↔1, 2↔3, …, named "Ports 0↔1" etc., both directions. Groups
+  can be freely defined (any source and destination). Each port is in at most one group,
+  names are unique, and src ≠ dst. The bridge enforces this (`invalid_port_group`, HTTP 422);
+  the UI checks the same rules before saving. A port that isn't in any group can't send.
+- **Direction:** chosen per group. *Both directions* (the default): source and destination
+  both send. *One direction*: only the source sends and the destination only receives.
+- **Profile direction:** the TRex console loads a profile per port with
+  `direction = port_id % 2`. The GUI loads it per port with a **role-based** direction: the
+  source gets 0 (forward) and the destination gets 1 (reverse), whatever their port numbers.
+  `STLProfile.load(path, direction, port_id, **tunables)` is called once per port, then
+  `add_streams(…, ports=[port])`; when nothing is given, `ProfileRequest.directions` falls
+  back to the console rule. If any port's profile fails to build, nothing is added (no
+  half-loaded group). Verified on TRex v3.08 with imix's field-engine ranges: source
+  16.0.0.x→48.0.0.x and destination reversed, also for group 3→2.
+- **Storage:** groups are kept with the server entry in `servers.json` on the GUI server
+  (`port_groups`, `null` = TRex's pairs), set via `PUT /api/servers/{id}/port-groups`, and
+  sent to every client. `effective_port_groups` in the server state is what the UI uses.
+- **Tests:** a 4-port test image (`TREX_PORTS=4`, two memif pairs) runs in CI next to the
+  2-port ones: integration (`TREX_SERVER4`) and e2e (`E2E_TREX4`) run two groups with
+  different profiles at the same time.
+- **Rejected:** per-browser groups (not central); a port in several groups (ownership and
+  stop would conflict); keeping the port-number rule `port_id % 2` for custom groups (with
+  group 3→2 the source would send the reverse direction).

@@ -58,6 +58,14 @@ class ProfileRequest(BaseModel):
     path: str
     ports: list[int] = Field(min_length=1)
     tunables: dict[str, Any] = Field(default_factory=dict)
+    # profile "direction" per port (0 = forward, 1 = reverse; profiles use it to swap
+    # source/destination). Missing ports use the TRex console rule: port_id % 2 (#21).
+    directions: dict[int, int] | None = None
+
+    def direction(self, port: int) -> int:
+        if self.directions and port in self.directions:
+            return 1 if self.directions[port] else 0
+        return port % 2
 
 
 class StartRequest(BaseModel):

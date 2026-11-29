@@ -1,96 +1,154 @@
-// Issue #7: STL traffic control.
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+// Issue #7: STL traffic control; since #21 per port group (source + destination port).
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import App from "../App";
-import type { PortInfo } from "../api/types";
-import { apiError, installFakeBridge, port } from "../test/fakeBridge";
+import type { PortGroup, PortInfo } from "../api/types";
+import { groupDirections, txPorts } from "./TrafficPanel";
+import { apiError, installFakeBridge, port, SERVER, serverState } from "../test/fakeBridge";
 
 const mine = (id: number, over: Partial<PortInfo> = {}) =>
   port(id, { acquired: true, owner: "me", ...over });
 
-async function renderWith(ports: PortInfo[]) {
-  const bridge = installFakeBridge({ connected: true, ports });
+const PAIR = "Traffic Ports 0↔1";
+
+async function renderWith(ports: PortInfo[], groups: PortGroup[] | null = null, portCount = 2) {
+  const info = { ...SERVER, port_count: portCount };
+  const bridge = installFakeBridge({
+    ports,
+    servers: [serverState({ connected: true, info, port_groups: groups })],
+  });
   render(<App />);
-  await screen.findByRole("region", { name: "Traffic" });
   await screen.findByTestId("state-0");
   return bridge;
 }
 
-const button = (name: string) => screen.getByRole("button", { name });
+const panel = async (name = PAIR) => within(await screen.findByRole("region", { name }));
 
-describe("STL traffic control (#7)", () => {
+describe("STL traffic control per port group (#7, #21)", () => {
   beforeEach(() => {
     localStorage.clear();
     window.location.hash = "#/traffic";
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it("disables traffic actions when the selected ports are not acquired", async () => {
-    await renderWith([port(0, { stream_count: 1 }), port(1)]);
-    fireEvent.change(screen.getByLabelText(/Profile file/), { target: { value: "/p/udp.py" } });
-    expect(button("Stop")).toBeDisabled(); // nothing is transmitting (Stop needs no ownership, #16)
-    expect(button("Stop")).toHaveAttribute("title", "No selected port is transmitting");
-    for (const name of [
-      "Load profile",
-      "Remove all streams",
-      "Start",
-      "Pause",
-      "Resume",
-      "Update rate",
-    ]) {
-      expect(button(name)).toBeDisabled();
-      expect(button(name)).toHaveAttribute("title", "All selected ports must be acquired");
-    }
+  it("txPorts / groupDirections: source forward, destination reverse", () => {
+    const g = { name: "g", src: 3, dst: 2, bidirectional: true };
+    expect(txPorts(g)).toEqual([3, 2]);
+    expect(txPorts({ ...g, bidirectional: false })).toEqual([3]);
+    expect(groupDirections(g)).toEqual({ 3: 0, 2: 1 });
   });
 
-  it("loads a profile with tunables onto the selected ports and shows stream counts", async () => {
+  it("disables traffic actions until both ports of the group are acquired", async () => {
+    const bridge = await renderWith([mine(0, { stream_count: 1 }), port(1)]);
+    const p = await panel();
+    fireEvent.change(p.getByLabelText(/Profile file/), { target: { value: "/p/udp.py" } });
+    expect(p.getByRole("button", { name: "Stop" })).toBeDisabled(); // nothing is transmitting
+    for (const name of ["Load profile", "Remove all streams", "Start", "Pause", "Resume", "Update rate"]) {
+      expect(p.getByRole("button", { name })).toBeDisabled();
+      expect(p.getByRole("button", { name })).toHaveAttribute(
+        "title",
+        "Acquire both ports of the group first (port 0 and port 1)",
+      );
+    }
+    fireEvent.click(p.getByRole("button", { name: "Acquire group" }));
+    await waitFor(() =>
+      expect(bridge.callsTo("POST", "/ports/acquire")[0]?.body).toEqual({ ports: [0, 1], force: false }),
+    );
+  });
+
+  it("loads a profile onto both ports with source/destination directions", async () => {
     const bridge = await renderWith([mine(0), mine(1)]);
-    fireEvent.change(screen.getByLabelText(/Profile file/), {
+    const p = await panel();
+    fireEvent.change(p.getByLabelText(/Profile file/), {
       target: { value: "/opt/trex/stl/udp_1pkt_simple.py" },
     });
-    fireEvent.change(screen.getByLabelText(/Tunables/), {
+    fireEvent.change(p.getByLabelText(/Tunables/), {
       target: { value: "pps=1000\n--size=64\nmode=fast" },
     });
-    bridge.state.ports = [mine(0, { state: "streams", stream_count: 1 }), mine(1, { state: "streams", stream_count: 1 })];
-    fireEvent.click(button("Load profile"));
+    bridge.state.ports = [
+      mine(0, { state: "streams", stream_count: 1 }),
+      mine(1, { state: "streams", stream_count: 1 }),
+    ];
+    fireEvent.click(p.getByRole("button", { name: "Load profile" }));
     await waitFor(() =>
       expect(bridge.callsTo("POST", "/traffic/profile")[0]?.body).toEqual({
         path: "/opt/trex/stl/udp_1pkt_simple.py",
         ports: [0, 1],
         tunables: { pps: 1000, size: 64, mode: "fast" },
+        directions: { 0: 0, 1: 1 },
       }),
     );
     await waitFor(() => expect(screen.getByTestId("streams-0")).toHaveTextContent("1"));
     expect(screen.getByTestId("state-1")).toHaveTextContent("Streams loaded");
   });
 
+  it("one-direction group: only the source sends", async () => {
+    const g = [{ name: "A", src: 1, dst: 0, bidirectional: false }];
+    const bridge = await renderWith([mine(0), mine(1, { state: "streams", stream_count: 1 })], g);
+    const p = await panel("Traffic A");
+    expect(p.getByTestId("group-summary-A")).toHaveTextContent(
+      "Source port 1 → destination port 0 · one direction",
+    );
+    fireEvent.change(p.getByLabelText(/Profile file/), { target: { value: "/p/udp.py" } });
+    fireEvent.click(p.getByRole("button", { name: "Load profile" }));
+    await waitFor(() =>
+      expect(bridge.callsTo("POST", "/traffic/profile")[0]?.body).toMatchObject({
+        ports: [1],
+        directions: { 1: 0, 0: 1 },
+      }),
+    );
+    fireEvent.click(p.getByRole("button", { name: "Start" }));
+    await waitFor(() =>
+      expect(bridge.callsTo("POST", "/traffic/start")[0]?.body).toMatchObject({ ports: [1] }),
+    );
+  });
+
+  it("several groups on a 4-port server, each with its own controls", async () => {
+    const bridge = await renderWith([mine(0), mine(1), mine(2), mine(3)], null, 4);
+    const a = await panel();
+    const b = await panel("Traffic Ports 2↔3");
+    fireEvent.change(b.getByLabelText(/Profile file/), { target: { value: "/p/imix.py" } });
+    fireEvent.click(b.getByRole("button", { name: "Load profile" }));
+    await waitFor(() =>
+      expect(bridge.callsTo("POST", "/traffic/profile")[0]?.body).toMatchObject({
+        ports: [2, 3],
+        directions: { 2: 0, 3: 1 },
+      }),
+    );
+    expect(a.getByLabelText(/Profile file/)).not.toHaveValue("/p/imix.py");
+  });
+
   it("rejects malformed tunables without calling the bridge", async () => {
-    const bridge = await renderWith([mine(0)]);
-    fireEvent.change(screen.getByLabelText(/Profile file/), { target: { value: "/p/udp.py" } });
-    fireEvent.change(screen.getByLabelText(/Tunables/), { target: { value: "oops" } });
-    fireEvent.click(button("Load profile"));
+    const bridge = await renderWith([mine(0), mine(1)]);
+    const p = await panel();
+    fireEvent.change(p.getByLabelText(/Profile file/), { target: { value: "/p/udp.py" } });
+    fireEvent.change(p.getByLabelText(/Tunables/), { target: { value: "oops" } });
+    fireEvent.click(p.getByRole("button", { name: "Load profile" }));
     expect(await screen.findByText(/expected key=value/)).toBeInTheDocument();
     expect(bridge.callsTo("POST", "/traffic/profile")).toHaveLength(0);
   });
 
   it("shows profile load errors", async () => {
-    const bridge = await renderWith([mine(0)]);
+    const bridge = await renderWith([mine(0), mine(1)]);
     bridge.on("POST /traffic/profile", apiError(422, "invalid_profile", "file not found"));
-    fireEvent.change(screen.getByLabelText(/Profile file/), { target: { value: "/nope.py" } });
-    fireEvent.click(button("Load profile"));
+    const p = await panel();
+    fireEvent.change(p.getByLabelText(/Profile file/), { target: { value: "/nope.py" } });
+    fireEvent.click(p.getByRole("button", { name: "Load profile" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(/Profile could not be loaded/);
   });
 
   it("starts with multiplier, duration and force", async () => {
-    const bridge = await renderWith([mine(0, { state: "streams", stream_count: 1 })]);
-    fireEvent.change(screen.getByLabelText("Multiplier"), { target: { value: "10kpps" } });
-    fireEvent.change(screen.getByLabelText("Duration (s)"), { target: { value: "30" } });
-    fireEvent.click(screen.getByLabelText(/Force/));
-    fireEvent.click(button("Start"));
+    const loaded = { state: "streams" as const, stream_count: 1 };
+    const bridge = await renderWith([mine(0, loaded), mine(1, loaded)]);
+    const p = await panel();
+    fireEvent.change(p.getByLabelText("Multiplier"), { target: { value: "10kpps" } });
+    fireEvent.change(p.getByLabelText("Duration (s)"), { target: { value: "30" } });
+    fireEvent.click(p.getByLabelText(/Force/));
+    fireEvent.click(p.getByRole("button", { name: "Start" }));
     await waitFor(() =>
       expect(bridge.callsTo("POST", "/traffic/start")[0]?.body).toEqual({
-        ports: [0],
+        ports: [0, 1],
         mult: "10kpps",
         duration: 30,
         force: true,
@@ -99,32 +157,37 @@ describe("STL traffic control (#7)", () => {
   });
 
   it("enables stop/pause/update while transmitting and resume while paused", async () => {
-    const bridge = await renderWith([mine(0, { state: "transmitting", stream_count: 1 })]);
+    const tx = { state: "transmitting" as const, stream_count: 1 };
+    const bridge = await renderWith([mine(0, tx), mine(1, tx)]);
+    const p = await panel();
+    const button = (name: string) => p.getByRole("button", { name });
     expect(button("Start")).toBeDisabled(); // active and no force
     expect(button("Resume")).toBeDisabled();
     expect(button("Remove all streams")).toBeDisabled(); // not while active
-    fireEvent.change(screen.getByLabelText("Multiplier"), { target: { value: "50%" } });
+    fireEvent.change(p.getByLabelText("Multiplier"), { target: { value: "50%" } });
     fireEvent.click(button("Update rate"));
     await waitFor(() =>
       expect(bridge.callsTo("POST", "/traffic/update")[0]?.body).toEqual({
-        ports: [0],
+        ports: [0, 1],
         mult: "50%",
         force: false,
       }),
     );
-    bridge.state.ports = [mine(0, { state: "paused", stream_count: 1 })];
+    const paused = { state: "paused" as const, stream_count: 1 };
+    bridge.state.ports = [mine(0, paused), mine(1, paused)];
     fireEvent.click(button("Pause"));
     await waitFor(() => expect(button("Resume")).toBeEnabled());
-    expect(bridge.callsTo("POST", "/traffic/pause")[0]?.body).toEqual({ ports: [0] });
+    expect(bridge.callsTo("POST", "/traffic/pause")[0]?.body).toEqual({ ports: [0, 1] });
     fireEvent.click(button("Stop"));
     await waitFor(() => expect(bridge.callsTo("POST", "/traffic/stop")).toHaveLength(1));
   });
 
-  it("removes all streams from idle acquired ports", async () => {
-    const bridge = await renderWith([mine(0, { state: "streams", stream_count: 3 })]);
-    fireEvent.click(button("Remove all streams"));
+  it("removes all streams from both ports of the group", async () => {
+    const bridge = await renderWith([mine(0, { state: "streams", stream_count: 3 }), mine(1)]);
+    const p = await panel();
+    fireEvent.click(p.getByRole("button", { name: "Remove all streams" }));
     await waitFor(() =>
-      expect(bridge.callsTo("POST", "/traffic/remove-streams")[0]?.body).toEqual({ ports: [0] }),
+      expect(bridge.callsTo("POST", "/traffic/remove-streams")[0]?.body).toEqual({ ports: [0, 1] }),
     );
   });
 });

@@ -418,8 +418,29 @@ class STLAdapter(TrexAdapter):
         c = self._c()
         if not os.path.isfile(request.path):
             raise InvalidProfileError(f"profile file not found: {request.path}")
+        api = load_stl_api(self._client_path)
         try:
-            c.add_profile(request.path, ports=list(request.ports), **request.tunables)
+            # Like the TRex console ("start -f ... -p 0 1"): build the streams per port with
+            # direction/port_id, then add them. Building everything first means a profile that
+            # fails on one port leaves no port half-loaded (#21).
+            per_port = []
+            for pid in request.ports:
+                profile = api.STLProfile.load(
+                    request.path,
+                    direction=request.direction(pid),
+                    port_id=pid,
+                    **request.tunables,
+                )
+                if profile is None:  # TRex returns None when the profile's argparse fails
+                    raise InvalidProfileError(
+                        f"{request.path}: the profile rejected its tunables "
+                        "(missing required or invalid tunables?)"
+                    )
+                per_port.append((pid, profile.get_streams()))
+            for pid, streams in per_port:
+                c.add_streams(streams, ports=[pid])
+        except TrexGuiError:
+            raise
         except Exception as exc:
             if type(exc).__name__.startswith("TRex"):
                 err = translate_error(exc)

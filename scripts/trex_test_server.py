@@ -54,6 +54,7 @@ def cmd_start(a: argparse.Namespace) -> None:
     docker("rm", "-f", a.name, check=False, capture=True)
     docker(
         "run", "-d", "--name", a.name, "--privileged", "--platform", "linux/amd64",
+        "-e", f"TREX_PORTS={a.ports}",
         "-p", f"{a.bind}:{a.rpc_port}:4501", "-p", f"{a.bind}:{a.async_port}:4500", IMAGE,
         capture=True,
     )  # fmt: skip
@@ -113,6 +114,7 @@ def main() -> None:
     s.add_argument("--name", default=CONTAINER, help="container name (default %(default)s)")
     s.add_argument("--rpc-port", type=int, default=4501, help="host port for RPC 4501")
     s.add_argument("--async-port", type=int, default=4500, help="host port for async 4500")
+    s.add_argument("--ports", type=int, choices=(2, 4), default=2, help="2 or 4 ports (pairs)")
     s.add_argument("--bind", default="127.0.0.1")
     s.add_argument("--timeout", type=float, default=300)
     s.add_argument(

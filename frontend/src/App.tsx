@@ -5,6 +5,7 @@ import { EMPTY_SERVER_LIVE, useLive } from "./api/live";
 import type { ErrorCode, PortInfo, ProfileRequest, ServerState, TrexEvent } from "./api/types";
 import { ErrorBanner } from "./components/ErrorBanner";
 import { EventLog, inView } from "./components/EventLog";
+import { PortGroupsEditor } from "./components/PortGroupsEditor";
 import { PortsPanel } from "./components/PortsPanel";
 import { ServerDatabase } from "./components/ServerDatabase";
 import {
@@ -326,20 +327,36 @@ export default function App() {
                   onRelease={(p) => run(ids, () => srv.release(p))}
                   onServiceMode={(p, on) => run(ids, () => srv.serviceMode(p, on))}
                 />
-                <TrafficPanel
-                  selectedPorts={ports.filter((p) => sel.has(p.port_id))}
-                  busy={busy}
-                  onLoadProfile={(req: ProfileRequest) => run(ids, () => srv.loadProfile(req))}
-                  onRemoveStreams={(p) => run(ids, () => srv.removeStreams(p))}
-                  onStart={(req) => run(ids, () => srv.start(req))}
-                  onStop={(p) => {
-                    const t = planStop(s, ports.filter((x) => p.includes(x.port_id)));
-                    if (t) requestStop([t]);
-                  }}
-                  onPause={(p) => run(ids, () => srv.pause(p))}
-                  onResume={(p) => run(ids, () => srv.resume(p))}
-                  onUpdate={(p, mult) => run(ids, () => srv.update(p, mult))}
-                />
+                {/* groups need the port list (#21); it arrives right after connecting */}
+                {ports.length > 0 && (
+                  <PortGroupsEditor
+                    ports={ports}
+                    groups={s.effective_port_groups}
+                    isDefault={s.port_groups === null}
+                    busy={busy}
+                    onSave={(g) => api.setPortGroups(s.id, g).then(refreshServers)}
+                  />
+                )}
+                {ports.length > 0 &&
+                  s.effective_port_groups.map((g) => (
+                    <TrafficPanel
+                      key={g.name}
+                      group={g}
+                      ports={ports}
+                      busy={busy}
+                      onAcquire={(p) => run(ids, () => srv.acquire(p, false))}
+                      onLoadProfile={(req: ProfileRequest) => run(ids, () => srv.loadProfile(req))}
+                      onRemoveStreams={(p) => run(ids, () => srv.removeStreams(p))}
+                      onStart={(req) => run(ids, () => srv.start(req))}
+                      onStop={(p) => {
+                        const t = planStop(s, ports.filter((x) => p.includes(x.port_id)));
+                        if (t) requestStop([t]);
+                      }}
+                      onPause={(p) => run(ids, () => srv.pause(p))}
+                      onResume={(p) => run(ids, () => srv.resume(p))}
+                      onUpdate={(p, mult) => run(ids, () => srv.update(p, mult))}
+                    />
+                  ))}
               </ServerSection>
             );
           })}

@@ -219,3 +219,12 @@ def test_force_stop_keeps_own_ports_acquired(trex: FakeTrexAdapter):
     p = ports_by_id(trex)
     assert p[0].acquired and p[0].state is PortState.STREAMS
     assert p[1].owner is None and p[1].state is PortState.STREAMS
+
+
+def test_profile_directions_recorded(trex: FakeTrexAdapter):
+    trex.acquire([0, 1])
+    trex.load_profile(ProfileRequest(path="imix.py", ports=[0, 1], directions={0: 1, 1: 0}))
+    assert (trex._ports[0].direction, trex._ports[1].direction) == (1, 0)
+    trex.remove_all_streams([0, 1])
+    trex.load_profile(ProfileRequest(path="imix.py", ports=[0, 1]))  # console rule
+    assert (trex._ports[0].direction, trex._ports[1].direction) == (0, 1)

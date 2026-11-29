@@ -2,6 +2,15 @@
 // Keep in sync: backend tests/test_frontend_contract.py checks these field names against
 // the OpenAPI schema.
 
+/** A test pair (#21): source sends the profile forward (direction 0); with bidirectional the
+ *  destination sends the reverse (direction 1) too. */
+export interface PortGroup {
+  name: string;
+  src: number;
+  dst: number;
+  bidirectional: boolean;
+}
+
 /** What the user defines for a saved server (server database, #18). */
 export interface ServerEntryIn {
   name: string;
@@ -25,6 +34,8 @@ export interface ServerState {
   last_connected_at: number | null;
   connected: boolean;
   info: ServerInfo | null;
+  port_groups: PortGroup[] | null; // null = TRex's default pairs
+  effective_port_groups: PortGroup[];
 }
 
 export interface ServerInfo {
@@ -58,6 +69,8 @@ export interface ProfileRequest {
   path: string;
   ports: number[];
   tunables: Record<string, string | number | boolean>;
+  /** profile direction per port (#21); missing ports use port_id % 2 like the TRex console */
+  directions?: Record<number, number> | null;
 }
 
 export interface StartRequest {
@@ -106,6 +119,7 @@ export type ErrorCode =
   | "connection_failed"
   | "server_not_found"
   | "name_conflict"
+  | "invalid_port_group"
   | "client_not_found"
   | "timeout"
   | "api_version_mismatch"

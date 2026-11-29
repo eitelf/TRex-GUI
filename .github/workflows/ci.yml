@@ -75,11 +75,14 @@ jobs:
         run: python scripts/trex_test_server.py export-client
       - name: Start a second TRex (multi-server dashboard tests, #18)
         run: python scripts/trex_test_server.py start --name trex-gui-server2 --rpc-port 14501 --async-port 14500
+      - name: Start a 4-port TRex (port groups, #21)
+        run: python scripts/trex_test_server.py start --name trex-gui-server4 --rpc-port 24501 --async-port 24500 --ports 4
       - name: Integration tests
         working-directory: backend
         env:
           TREX_SERVER: 127.0.0.1
           TREX_SERVER2: 127.0.0.1:14501:14500
+          TREX_SERVER4: 127.0.0.1:24501:24500
           TREX_CLIENT_PATH: ${{ github.workspace }}/.trex-client
         run: python -m pytest -m integration -q -W ignore tests/integration
       - uses: actions/setup-node@v7
@@ -98,12 +101,15 @@ jobs:
         env:
           E2E_TREX_HOST: 127.0.0.1
           E2E_TREX2: 127.0.0.1:14501:14500
+          E2E_TREX4: 127.0.0.1:24501:24500
           E2E_PYTHON: python
           TREX_CLIENT_PATH: ${{ github.workspace }}/.trex-client
         run: npm run e2e
       - name: TRex logs
         if: always()
-        run: python scripts/trex_test_server.py logs
+        run: |
+          python scripts/trex_test_server.py logs
+          python scripts/trex_test_server.py logs --name trex-gui-server4
 
   trex-client:
     name: TRex client + all example profiles (${{ matrix.os }}, py${{ matrix.python }})

@@ -16,13 +16,64 @@ import time
 import uuid
 from pathlib import Path
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
-from .adapter.errors import NameConflictError, ServerNotFoundError
+from .adapter.errors import NameConflictError, PortGroupError, ServerNotFoundError
 from .adapter.models import ConnectionConfig
 
 log = logging.getLogger("trex_gui.servers")
 FILE_VERSION = 1
+
+
+class PortGroup(BaseModel):
+    """A test pair (#21): the source port sends the profile's forward direction (0); with
+    ``bidirectional`` the destination port sends the reverse direction (1) as well."""
+
+    name: str = Field(min_length=1, max_length=64)
+    src: int = Field(ge=0, le=255)
+    dst: int = Field(ge=0, le=255)
+    bidirectional: bool = True
+
+    @field_validator("name")
+    @classmethod
+    def _strip_name(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("must not be empty")
+        return v
+
+    @model_validator(mode="after")
+    def _two_ports(self) -> PortGroup:
+        if self.src == self.dst:
+            raise ValueError("source and destination must be different ports")
+        return self
+
+
+def default_port_groups(port_count: int) -> list[PortGroup]:
+    """TRex's pairs: 0<->1, 2<->3, ... (an odd last port stays ungrouped)."""
+    return [
+        PortGroup(name=f"Ports {i}\u2194{i + 1}", src=i, dst=i + 1)
+        for i in range(0, port_count - 1, 2)
+    ]
+
+
+def check_port_groups(groups: list[PortGroup], port_count: int | None) -> None:
+    """Unique names, a port in at most one group, ports exist (when the count is known)."""
+    names: set[str] = set()
+    used: dict[int, str] = {}
+    for g in groups:
+        key = g.name.casefold()
+        if key in names:
+            raise PortGroupError(f"duplicate group name {g.name!r}")
+        names.add(key)
+        for port in (g.src, g.dst):
+            if port in used:
+                raise PortGroupError(f"port {port} is already in group {used[port]!r}")
+            if port_count is not None and port >= port_count:
+                raise PortGroupError(
+                    f"port {port} does not exist (the server has ports 0..{port_count - 1})"
+                )
+            used[port] = g.name
 
 
 class ServerEntryIn(BaseModel):
@@ -58,6 +109,8 @@ class ServerEntry(ServerEntryIn):
     id: str
     created_at: float
     last_connected_at: float | None = None
+    # user-defined port groups (#21); None = TRex's default pairs
+    port_groups: list[PortGroup] | None = None
 
 
 class ServerStore:
@@ -140,6 +193,21 @@ class ServerStore:
             if self._entries.pop(server_id, None) is None:
                 raise ServerNotFoundError(f"no saved server with id {server_id!r}")
             self._save()
+
+    def set_port_groups(
+        self, server_id: str, groups: list[PortGroup] | None, port_count: int | None
+    ) -> ServerEntry:
+        """Store the server's port groups (None = back to TRex's default pairs)."""
+        if groups is not None:
+            check_port_groups(groups, port_count)
+        with self._lock:
+            entry = self._entries.get(server_id)
+            if entry is None:
+                raise ServerNotFoundError(f"no saved server with id {server_id!r}")
+            entry = entry.model_copy(update={"port_groups": groups})
+            self._entries[server_id] = entry
+            self._save()
+            return entry
 
     def touch_connected(self, server_id: str) -> ServerEntry:
         with self._lock:

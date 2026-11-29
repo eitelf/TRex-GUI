@@ -194,7 +194,7 @@ describe("multi-server view (#18)", () => {
     const a = await screen.findByRole("region", { name: "Server Lab A" });
     const b = await screen.findByRole("region", { name: "Server Lab B" });
     expect(within(a).getByRole("region", { name: "Ports" })).toBeInTheDocument();
-    expect(within(b).getByRole("region", { name: "Traffic" })).toBeInTheDocument();
+    expect(within(b).getByRole("region", { name: "Traffic Ports 0↔1" })).toBeInTheDocument();
     // commands go to the right server
     fireEvent.click(within(b).getByRole("button", { name: "Acquire" }));
     await waitFor(() => expect(bridge.callsTo("POST", "/ports/acquire", "b")).toHaveLength(1));

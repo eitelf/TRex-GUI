@@ -45,7 +45,7 @@ describe("pages (#17)", () => {
     await go("Traffic Profile");
     expect(window.location.hash).toBe("#/traffic");
     expect(await screen.findByRole("region", { name: "Ports" })).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "Traffic" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Traffic Ports 0↔1" })).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Connection" })).not.toBeInTheDocument();
 
     await go("Telemetry");

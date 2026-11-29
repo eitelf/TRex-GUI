@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 
-import type { PortInfo, ProfileRequest, StartRequest } from "../api/types";
+import type { PortGroup, PortInfo, ProfileRequest, StartRequest } from "../api/types";
 import { allowed, reason, type Action } from "../lib/portRules";
 import { parseTunables, TunablesError } from "../lib/tunables";
 import { ProfileLibrary } from "./ProfileLibrary";
@@ -24,9 +24,23 @@ function saveRecent(list: string[]): void {
   }
 }
 
+/** Ports that send in a group: the source, plus the destination when bidirectional (#21). */
+export function txPorts(group: PortGroup): number[] {
+  return group.bidirectional ? [group.src, group.dst] : [group.src];
+}
+
+/** Profile direction per port: source forward (0), destination reverse (1) (#21, D-021). */
+export function groupDirections(group: PortGroup): Record<number, number> {
+  return { [group.src]: 0, [group.dst]: 1 };
+}
+
 interface Props {
-  selectedPorts: PortInfo[];
+  /** traffic always runs on a port group (source + destination), never on one port (#21) */
+  group: PortGroup;
+  /** all ports of the server */
+  ports: PortInfo[];
   busy: boolean;
+  onAcquire: (ids: number[]) => void;
   onLoadProfile: (req: ProfileRequest) => Promise<boolean>;
   onRemoveStreams: (ids: number[]) => void;
   onStart: (req: StartRequest) => void;
@@ -37,8 +51,14 @@ interface Props {
 }
 
 export function TrafficPanel(props: Props) {
-  const { selectedPorts: sel, busy } = props;
-  const ids = sel.map((p) => p.port_id);
+  const { group, ports, busy } = props;
+  const src = ports.find((p) => p.port_id === group.src);
+  const dst = ports.find((p) => p.port_id === group.dst);
+  const groupPorts = [src, dst].filter((p): p is PortInfo => p !== undefined);
+  const groupIds = [group.src, group.dst];
+  const ids = txPorts(group); // ports that transmit
+  const tx = ports.filter((p) => ids.includes(p.port_id));
+  const owned = groupPorts.length === 2 && groupPorts.every((p) => p.acquired);
   const listId = useId(); // unique when several servers are shown (#18)
   const [recent, setRecent] = useState<string[]>(loadRecent);
   const [path, setPath] = useState(recent[0] ?? "");
@@ -48,8 +68,16 @@ export function TrafficPanel(props: Props) {
   const [duration, setDuration] = useState("");
   const [force, setForce] = useState(false);
 
-  const can = (a: Action) => !busy && allowed(a, sel, force);
-  const why = (a: Action) => reason(a, sel);
+  // Stop works on any running port of the group (#16); everything else needs both ports
+  const targets = (a: Action) =>
+    a === "loadProfile" || a === "removeStreams" || a === "stop" ? groupPorts : tx;
+  const can = (a: Action) =>
+    !busy && (a === "stop" || owned) && allowed(a, targets(a), force);
+  const why = (a: Action) => {
+    if (a !== "stop" && !owned)
+      return `Acquire both ports of the group first (port ${group.src} and port ${group.dst})`;
+    return reason(a, targets(a));
+  };
 
   async function load() {
     let parsed;
@@ -63,7 +91,12 @@ export function TrafficPanel(props: Props) {
       }
       throw e;
     }
-    const ok = await props.onLoadProfile({ path: path.trim(), ports: ids, tunables: parsed });
+    const ok = await props.onLoadProfile({
+      path: path.trim(),
+      ports: ids,
+      tunables: parsed,
+      directions: groupDirections(group),
+    });
     if (ok) {
       const next = [path.trim(), ...recent.filter((r) => r !== path.trim())].slice(0, 10);
       setRecent(next);
@@ -72,13 +105,36 @@ export function TrafficPanel(props: Props) {
   }
 
   const durationValue = duration.trim() === "" ? -1 : Number(duration);
-  const portsLabel = ids.length ? `port${ids.length > 1 ? "s" : ""} ${ids.join(", ")}` : "no ports";
+  const stateOf = (p?: PortInfo) => (p ? p.state : "missing");
+
+  if (groupPorts.length < 2) {
+    return (
+      <section className="card" aria-label={`Traffic ${group.name}`}>
+        <h2>Traffic · {group.name}</h2>
+        <p className="error-text">
+          Port {src ? group.dst : group.src} of this group does not exist on the server; edit the
+          port groups.
+        </p>
+      </section>
+    );
+  }
 
   return (
-    <section className="card" aria-label="Traffic">
+    <section className="card traffic-group" aria-label={`Traffic ${group.name}`}>
       <div className="card-head">
-        <h2>Traffic</h2>
-        <span className="muted">Selected: {portsLabel}</span>
+        <div>
+          <h2>Traffic · {group.name}</h2>
+          <p className="card-note" data-testid={`group-summary-${group.name}`}>
+            Source port {group.src} → destination port {group.dst} ·{" "}
+            {group.bidirectional ? "both directions" : "one direction (source → destination)"} ·
+            port {group.src} {stateOf(src)}, port {group.dst} {stateOf(dst)}
+          </p>
+        </div>
+        {!owned && (
+          <button type="button" disabled={busy} onClick={() => props.onAcquire(groupIds)}>
+            Acquire group
+          </button>
+        )}
       </div>
 
       <fieldset className="group">
@@ -143,7 +199,7 @@ export function TrafficPanel(props: Props) {
             className="danger-outline"
             disabled={!can("removeStreams")}
             title={why("removeStreams")}
-            onClick={() => props.onRemoveStreams(ids)}
+            onClick={() => props.onRemoveStreams(groupIds)}
           >
             Remove all streams
           </button>
@@ -195,7 +251,7 @@ export function TrafficPanel(props: Props) {
             className="danger"
             disabled={!can("stop")}
             title={why("stop")}
-            onClick={() => props.onStop(ids)}
+            onClick={() => props.onStop(groupIds)}
           >
             Stop
           </button>

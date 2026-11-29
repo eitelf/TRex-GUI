@@ -3,6 +3,7 @@
 import type {
   ErrorCode,
   PgidStats,
+  PortGroup,
   PortInfo,
   ProfileCatalog,
   ProfileRequest,
@@ -98,6 +99,9 @@ export const api = {
   updateServer: (id: string, entry: ServerEntryIn) =>
     request<ServerState>("PUT", `/servers/${encodeURIComponent(id)}`, entry),
   deleteServer: (id: string) => request<void>("DELETE", `/servers/${encodeURIComponent(id)}`),
+  /** groups = null resets to TRex's default pairs (#21) */
+  setPortGroups: (id: string, groups: PortGroup[] | null) =>
+    request<ServerState>("PUT", `/servers/${encodeURIComponent(id)}/port-groups`, { groups }),
   server: serverApi,
 
   profiles: () => request<ProfileCatalog>("GET", "/profiles"),

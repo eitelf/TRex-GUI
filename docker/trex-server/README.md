@@ -13,6 +13,15 @@ python scripts/trex_test_server.py export-client  # copy the matching Python cli
 python scripts/trex_test_server.py stop
 ```
 
+**4 ports** (port-group tests, #21): `TREX_PORTS=4` uses `trex_cfg_4.yaml`. It sets up two
+memif pairs, 0↔1 and 2↔3. A second container can run next to the first on other host
+ports:
+
+```sh
+python scripts/trex_test_server.py start --name trex-gui-server4 --rpc-port 24501 --async-port 24500 --ports 4
+python scripts/trex_test_server.py stop --name trex-gui-server4
+```
+
 To run it by hand instead:
 
 ```sh

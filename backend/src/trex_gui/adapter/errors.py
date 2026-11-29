@@ -61,3 +61,9 @@ class NameConflictError(TrexGuiError):
     """A saved server with that name already exists (#18)."""
 
     code = "name_conflict"
+
+
+class PortGroupError(TrexGuiError):
+    """Invalid port group definition (#21)."""
+
+    code = "invalid_port_group"

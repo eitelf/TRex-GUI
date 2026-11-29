@@ -70,6 +70,7 @@ describe("profile library (#15)", () => {
         path: "/opt/trex/stl/bench.py",
         ports: [0, 1],
         tunables: { size: 128, src: "16.0.0.1" },
+        directions: { 0: 0, 1: 1 },
       }),
     );
   });
@@ -86,7 +87,7 @@ describe("profile library (#15)", () => {
   });
 
   it("explains an empty library and shows source errors", async () => {
-    const bridge = installFakeBridge({ connected: true, ports: [mine(0)] });
+    const bridge = installFakeBridge({ connected: true, ports: [mine(0), mine(1)] });
     bridge.state.catalog = {
       sources: [{ label: "Custom: /nope", path: "/nope", count: 0, error: "folder not found" }],
       profiles: [],
@@ -97,7 +98,7 @@ describe("profile library (#15)", () => {
   });
 
   it("shows an error with retry when the library cannot be loaded", async () => {
-    const bridge = installFakeBridge({ connected: true, ports: [mine(0)] });
+    const bridge = installFakeBridge({ connected: true, ports: [mine(0), mine(1)] });
     bridge.on("GET /profiles", apiError(500, "trex_error", "scan failed"));
     render(<App />);
     expect(await screen.findByText(/Profile library unavailable: scan failed/)).toBeInTheDocument();

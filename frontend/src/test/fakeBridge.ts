@@ -3,6 +3,7 @@
 import { vi } from "vitest";
 
 import type {
+  PortGroup,
   PortInfo,
   PortStats,
   ProfileCatalog,
@@ -35,8 +36,25 @@ export const SERVER: ServerInfo = {
 
 export const SRV = "srv1";
 
-export function serverState(over: Partial<ServerState> = {}): ServerState {
+/** TRex's default pairs, as the bridge computes them (#21). */
+export function defaultPairs(portCount: number): PortGroup[] {
+  const out: PortGroup[] = [];
+  for (let i = 0; i + 1 < portCount; i += 2)
+    out.push({ name: `Ports ${i}\u2194${i + 1}`, src: i, dst: i + 1, bidirectional: true });
+  return out;
+}
+
+/** effective_port_groups as the bridge derives it: stored groups or TRex's pairs. */
+export function withEffectiveGroups(s: ServerState): ServerState {
   return {
+    ...s,
+    effective_port_groups:
+      s.port_groups ?? (s.connected && s.info ? defaultPairs(s.info.port_count) : []),
+  };
+}
+
+export function serverState(over: Partial<ServerState> = {}): ServerState {
+  return withEffectiveGroups({
     id: SRV,
     name: "Lab A",
     host: "10.0.0.5",
@@ -48,8 +66,10 @@ export function serverState(over: Partial<ServerState> = {}): ServerState {
     last_connected_at: null,
     connected: false,
     info: null,
+    port_groups: null,
+    effective_port_groups: [],
     ...over,
-  };
+  });
 }
 
 export function port(id: number, over: Partial<PortInfo> = {}): PortInfo {
@@ -114,7 +134,7 @@ export function installFakeBridge(
   let nextId = 1;
 
   const defaults: Record<string, Handler> = {
-    "GET /servers": () => ({ json: state.servers }),
+    "GET /servers": () => ({ json: state.servers.map(withEffectiveGroups) }),
     "POST /servers": (body) => {
       const e = body as ServerState;
       const created = serverState({ ...e, id: `new${nextId++}`, connected: false, info: null });
@@ -138,6 +158,11 @@ export function installFakeBridge(
       state.servers = state.servers.map((x) =>
         x.id === id ? { ...x, connected: false, info: null } : x,
       );
+    },
+    "PUT /port-groups": (body, id) => {
+      const groups = (body as { groups: PortGroup[] | null }).groups;
+      state.servers = state.servers.map((x) => (x.id === id ? { ...x, port_groups: groups } : x));
+      return { json: withEffectiveGroups(find(id)!) };
     },
     "GET /ports": (_b, id) => ({ json: (id && state.portsBy[id]) ?? state.ports }),
     "GET /events": () => ({ json: state.events }),

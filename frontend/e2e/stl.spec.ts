@@ -1,5 +1,5 @@
 // Issues #5–#7, #9, #10, #15–#17 end to end against a real TRex server (Docker test image in CI).
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
@@ -82,6 +82,20 @@ async function openPage(page: Page, name: keyof typeof PAGE_IDS) {
   await expect(page).toHaveURL(new RegExp(`#/${PAGE_IDS[name]}$`));
 }
 
+/**
+ * Set group 1 of the server in ``scope`` (#21): source -> destination, one or both directions.
+ * The groups are stored with the server entry on the GUI server.
+ */
+async function useGroup(scope: Page | Locator, o: { src?: number; dst?: number; both: boolean }) {
+  const card = scope.getByRole("region", { name: "Port groups", exact: true });
+  await card.getByRole("button", { name: "Edit groups" }).click();
+  await card.getByLabel("Source port of group 1").selectOption(String(o.src ?? 0));
+  await card.getByLabel("Destination port of group 1").selectOption(String(o.dst ?? 1));
+  await card.getByLabel("Direction of group 1").selectOption(o.both ? "both" : "one");
+  await card.getByRole("button", { name: "Save groups" }).click();
+  await expect(card.getByRole("button", { name: "Edit groups" })).toBeVisible();
+}
+
 test("refused connection shows a distinct error (#5)", async ({ page }) => {
   await openFresh(page);
   await ensureServer(page, "E2E refused", { host: HOST!, rpc: 4999 });
@@ -109,8 +123,8 @@ test("connect, acquire, load, transmit, control and release (#5 #6 #7)", async (
   await page.getByRole("button", { name: "Remove all streams" }).click();
   await expect(page.getByTestId("streams-0")).toHaveText("0");
 
-  // only port 0 transmits
-  await page.getByLabel("Select port 1").uncheck();
+  // only port 0 transmits: group 0 -> 1 in one direction (#21)
+  await useGroup(page, { both: false });
   await page.getByLabel(/Profile file/).fill(PROFILE);
   await page.getByLabel(/Tunables/).fill("pps=1000");
   await page.getByRole("button", { name: "Load profile" }).click();
@@ -158,7 +172,7 @@ test("live telemetry, pg_id latency and event log (#9 #10)", async ({ page }) =>
   await page.getByRole("dialog").getByRole("button", { name: "Force acquire" }).click();
   await expect(youTags(page)).toHaveCount(2);
   await page.getByRole("button", { name: "Remove all streams" }).click();
-  await page.getByLabel("Select port 1").uncheck();
+  await useGroup(page, { both: false });
   await page.getByLabel(/Profile file/).fill(PGID_PROFILE);
   await page.getByLabel(/Tunables/).fill("pps=500");
   await page.getByRole("button", { name: "Load profile" }).click();
@@ -228,7 +242,7 @@ test("profile library: pick and run TRex example profiles (#15)", async ({ page 
   await page.getByRole("dialog").getByRole("button", { name: "Force acquire" }).click();
   await expect(youTags(page)).toHaveCount(2);
   await page.getByRole("button", { name: "Remove all streams" }).click();
-  await page.getByLabel("Select port 1").uncheck();
+  await useGroup(page, { both: false });
 
   const library = page.getByRole("listbox", { name: "Profile library" });
   await expect(page.getByLabel("Profile source")).toContainText(/TRex examples \(1\d\d\)/);
@@ -341,7 +355,7 @@ test("central dashboard: two TRex servers, one view by default, several on reque
   await page.getByRole("dialog").getByRole("button", { name: "Force acquire" }).click();
   await expect(b.getByRole("table", { name: "Port list" }).getByText("you", { exact: true })).toHaveCount(2);
   await b.getByRole("button", { name: "Remove all streams" }).click();
-  await b.getByLabel("Select port 1").uncheck();
+  await useGroup(b, { both: false });
   await b.getByLabel(/Profile file/).fill(PROFILE);
   await b.getByRole("button", { name: "Load profile" }).click();
   await expect(b.getByTestId("streams-0")).toHaveText("1");
@@ -390,4 +404,76 @@ test("central dashboard: two TRex servers, one view by default, several on reque
   await page.getByLabel("Multiple servers").uncheck();
   await disconnectServer(page, B);
   await disconnectServer(page, MAIN);
+});
+
+const FOUR = process.env.E2E_TREX4; // "host:rpc:async" of a 4-port TRex (pairs 0<->1, 2<->3)
+
+test("port groups: two groups run different profiles at once on a 4-port TRex (#21)", async ({
+  page,
+}) => {
+  test.skip(!FOUR, "E2E_TREX4 (4-port TRex server) not set");
+  const [host4, rpc4, async4] = FOUR!.split(":");
+  const Q = "E2E TRex 4-port";
+  await openFresh(page);
+  await connectServer(page, Q, { host: host4, rpc: Number(rpc4), async: Number(async4) });
+  await openPage(page, "Traffic Profile");
+
+  // TRex's default pairs, one traffic card per group
+  const groups = page.getByRole("region", { name: "Port groups", exact: true });
+  const reset = groups.getByRole("button", { name: "Reset to TRex pairs" });
+  if (await reset.isVisible()) await reset.click(); // an earlier run may have left custom groups
+  await expect(groups.getByText(/Using TRex's default pairs/)).toBeVisible();
+  await expect(page.getByRole("region", { name: "Traffic Ports 0↔1", exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Traffic Ports 2↔3", exact: true })).toBeVisible();
+
+  // group 1: 0 -> 1 one direction; group 2 renamed, 3 -> 2, both directions
+  await groups.getByRole("button", { name: "Edit groups" }).click();
+  await groups.getByLabel("Direction of group 1").selectOption("one");
+  await groups.getByLabel("Name of group 2").fill("Uplink");
+  await groups.getByLabel("Source port of group 2").selectOption("3");
+  await groups.getByLabel("Destination port of group 2").selectOption("2");
+  await groups.getByRole("button", { name: "Save groups" }).click();
+  const a = page.getByRole("region", { name: "Traffic Ports 0↔1", exact: true });
+  const b = page.getByRole("region", { name: "Traffic Uplink", exact: true });
+  await expect(b).toBeVisible();
+  await expect(b.getByTestId("group-summary-Uplink")).toContainText("Source port 3 → destination port 2");
+
+  // force-acquire all four ports (a previous run may have left an owner)
+  await page.getByRole("button", { name: "Force acquire…" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Force acquire" }).click();
+  await expect(youTags(page)).toHaveCount(4);
+  for (const g of [a, b]) await g.getByRole("button", { name: "Remove all streams" }).click();
+
+  await a.getByLabel(/Profile file/).fill(PROFILE);
+  await a.getByLabel(/Tunables/).fill("pps=300");
+  await a.getByRole("button", { name: "Load profile" }).click();
+  await expect(page.getByTestId("streams-0")).toHaveText("1");
+  await expect(page.getByTestId("streams-1")).toHaveText("0"); // one direction: dst only receives
+
+  await b.getByLabel("Search profiles").fill("imix");
+  await b.getByRole("listbox", { name: "Profile library" }).selectOption({ label: "imix.py" });
+  await b.getByRole("button", { name: "Load profile" }).click();
+  await expect(page.getByTestId("streams-3")).toHaveText("3");
+  await expect(page.getByTestId("streams-2")).toHaveText("3");
+
+  await a.getByRole("button", { name: "Start", exact: true }).click();
+  await b.getByLabel("Multiplier").fill("200pps");
+  await b.getByRole("button", { name: "Start", exact: true }).click();
+  for (const p of [0, 2, 3]) await expect(state(page, p)).toHaveText("Transmitting");
+  await expect(state(page, 1)).not.toHaveText("Transmitting");
+  await shot(page, "port-groups-4port");
+
+  // each group stops on its own
+  await b.getByRole("button", { name: "Stop", exact: true }).click();
+  await expect(state(page, 3)).toHaveText("Streams loaded");
+  await expect(state(page, 0)).toHaveText("Transmitting");
+  await a.getByRole("button", { name: "Stop", exact: true }).click();
+  await expect(state(page, 0)).toHaveText("Streams loaded");
+
+  for (const g of [a, b]) await g.getByRole("button", { name: "Remove all streams" }).click();
+  await page.getByLabel("Select all ports").check();
+  await page.getByRole("button", { name: "Release" }).click();
+  await groups.getByRole("button", { name: "Reset to TRex pairs" }).click();
+  await expect(groups.getByText(/Using TRex's default pairs/)).toBeVisible();
+  await disconnectServer(page, Q);
 });

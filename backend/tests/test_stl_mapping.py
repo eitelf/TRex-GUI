@@ -265,20 +265,75 @@ def test_connect_without_client_is_typed_error(monkeypatch, tmp_path):
         STLAdapter(client_path=tmp_path).connect(ConnectionConfig())
 
 
-def test_profile_that_exits_is_invalid_profile_not_systemexit(tmp_path):
-    """Profiles may call argparse on missing tunables (sys.exit): never kill the bridge."""
+class _FakeProfile:
+    def __init__(self, direction, port_id):
+        self.direction, self.port_id = direction, port_id
+
+    def get_streams(self):
+        return [f"stream(d={self.direction},p={self.port_id})"]
+
+
+def _adapter_with(monkeypatch, tmp_path, load):
+    """STLAdapter on a stub client; STLProfile.load replaced by ``load``."""
     from types import SimpleNamespace
 
-    from trex_gui.adapter import InvalidProfileError, ProfileRequest
-    from trex_gui.adapter.stl import STLAdapter
+    from trex_gui.adapter import stl as stl_mod
 
+    added = []
+    client = SimpleNamespace(
+        is_connected=lambda: True,
+        add_streams=lambda streams, ports: added.append((ports[0], streams)),
+    )
+    monkeypatch.setattr(
+        stl_mod, "load_stl_api", lambda *_: SimpleNamespace(STLProfile=SimpleNamespace(load=load))
+    )
+    a = stl_mod.STLAdapter()
+    a._client = client
     prof = tmp_path / "p.py"
     prof.write_text("def register():\n    pass\n", encoding="utf-8")
+    return a, str(prof), added
 
-    def add_profile(*a, **k):
+
+def test_profile_loaded_per_port_with_direction(monkeypatch, tmp_path):
+    """#21: like the TRex console, each port gets its own streams with direction/port_id."""
+    from trex_gui.adapter import ProfileRequest
+
+    calls = []
+
+    def load(path, direction, port_id, **tunables):
+        calls.append((direction, port_id, tunables))
+        return _FakeProfile(direction, port_id)
+
+    a, path, added = _adapter_with(monkeypatch, tmp_path, load)
+    # default: TRex console rule direction = port_id % 2
+    a.load_profile(ProfileRequest(path=path, ports=[2, 3], tunables={"pps": 5}))
+    assert calls == [(0, 2, {"pps": 5}), (1, 3, {"pps": 5})]
+    assert added == [(2, ["stream(d=0,p=2)"]), (3, ["stream(d=1,p=3)"])]
+    # port group 1 -> 2: source sends forward (0), destination reverse (1)
+    calls.clear()
+    a.load_profile(ProfileRequest(path=path, ports=[1, 2], directions={1: 0, 2: 1}))
+    assert [(d, p) for d, p, _ in calls] == [(0, 1), (1, 2)]
+
+
+def test_no_half_loaded_group_when_one_port_fails(monkeypatch, tmp_path):
+    from trex_gui.adapter import InvalidProfileError, ProfileRequest
+
+    def load(path, direction, port_id, **tunables):
+        return None if port_id == 1 else _FakeProfile(direction, port_id)  # argparse failed
+
+    a, path, added = _adapter_with(monkeypatch, tmp_path, load)
+    with pytest.raises(InvalidProfileError, match="rejected its tunables"):
+        a.load_profile(ProfileRequest(path=path, ports=[0, 1]))
+    assert added == []  # nothing added to port 0 either
+
+
+def test_profile_that_exits_is_invalid_profile_not_systemexit(monkeypatch, tmp_path):
+    """Profiles may call argparse on missing tunables (sys.exit): never kill the bridge."""
+    from trex_gui.adapter import InvalidProfileError, ProfileRequest
+
+    def load(*a, **k):
         raise SystemExit(2)
 
-    a = STLAdapter()
-    a._client = SimpleNamespace(is_connected=lambda: True, add_profile=add_profile)
+    a, path, _ = _adapter_with(monkeypatch, tmp_path, load)
     with pytest.raises(InvalidProfileError, match="exited"):
-        a.load_profile(ProfileRequest(path=str(prof), ports=[0]))
+        a.load_profile(ProfileRequest(path=path, ports=[0]))

@@ -38,7 +38,7 @@ from ..adapter.models import (
     StatsSnapshot,
 )
 from ..profiles import ProfileCatalog, ProfileLibrary
-from ..servers import ServerEntry, ServerEntryIn, ServerStore
+from ..servers import PortGroup, ServerEntry, ServerEntryIn, ServerStore, default_port_groups
 from .session import SessionManager
 
 log = logging.getLogger("trex_gui.bridge")
@@ -56,6 +56,7 @@ HTTP_STATUS = {
     "invalid_state": 409,
     "server_not_found": 404,
     "name_conflict": 409,
+    "invalid_port_group": 422,
     "trex_error": 502,
 }
 
@@ -105,6 +106,14 @@ class ServerState(ServerEntry):
 
     connected: bool = False
     info: ServerInfo | None = None
+    # the groups in effect: the stored ones, or TRex's pairs once the port count is known
+    effective_port_groups: list[PortGroup] = Field(default_factory=list)
+
+
+class PortGroupsBody(BaseModel):
+    """``null`` resets the server to TRex's default pairs (0<->1, 2<->3, ...)."""
+
+    groups: list[PortGroup] | None
 
 
 class ErrorBody(BaseModel):
@@ -167,16 +176,18 @@ def create_app(
     sessions = SessionManager(adapter_factory)
     hub = Hub(settings.event_history)
 
+    def server_state(e: ServerEntry, live: dict) -> ServerState:
+        info = live[e.id].server if e.id in live else None
+        effective = e.port_groups
+        if effective is None:
+            effective = default_port_groups(info.port_count) if info else []
+        return ServerState(
+            **e.model_dump(), connected=e.id in live, info=info, effective_port_groups=effective
+        )
+
     def server_states() -> list[ServerState]:
         live = sessions.connected()
-        return [
-            ServerState(
-                **e.model_dump(),
-                connected=e.id in live,
-                info=live[e.id].server if e.id in live else None,
-            )
-            for e in store.list()
-        ]
+        return [server_state(e, live) for e in store.list()]
 
     async def push_servers() -> None:
         await hub.broadcast(
@@ -327,6 +338,16 @@ def create_app(
         store.get(sid)
         await sessions.disconnect(sid)
         await push_servers()
+
+    @app.put("/api/servers/{sid}/port-groups", response_model=ServerState, responses=errors)
+    async def set_port_groups(sid: str, body: PortGroupsBody) -> ServerState:
+        """Define the server's port groups (#21); ``groups: null`` = TRex's default pairs.
+        Port numbers are checked against the server's port count while it is connected."""
+        live = sessions.connected()
+        count = live[sid].server.port_count if sid in live and live[sid].server else None
+        entry = store.set_port_groups(sid, body.groups, count)
+        await push_servers()
+        return server_state(entry, sessions.connected())
 
     async def call(sid: str, fn_name: str, *args: Any, **kwargs: Any) -> Any:
         store.get(sid)

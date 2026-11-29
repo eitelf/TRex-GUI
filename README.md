@@ -70,6 +70,11 @@ python -m pytest -m integration tests/integration
 python ../scripts/trex_test_server.py stop
 ```
 
+A 4-port server (pairs 0↔1 and 2↔3) for the port-group tests (#21) runs next to it:
+`python scripts/trex_test_server.py start --name trex-gui-server4 --rpc-port 24501
+--async-port 24500 --ports 4`, then set `TREX_SERVER4=127.0.0.1:24501:24500` (integration)
+and `E2E_TREX4=127.0.0.1:24501:24500` (e2e).
+
 See [docker/trex-server/README.md](docker/trex-server/README.md). ARM64 hosts (Apple Silicon,
 Windows on ARM) run the image under x86_64 emulation, and `start` sets that up.
 
@@ -138,8 +143,17 @@ using this GUI sees the same servers. Every page shows **one server** by default
 one in the header. Tick **Multiple servers** to show several side by side (D-019).
 
 **Pages:** the UI has four pages: **Server** (server database, connect, server info), **Traffic Profile** (ports,
-profile library, start/stop), **Telemetry** (in separate cards: server totals, rates over time with one colored line per port, per-port counters, per-stream pg_id statistics) and
+port groups, profile library, start/stop per group), **Telemetry** (in separate cards: server totals, rates over time with one colored line per port, per-port counters, per-stream pg_id statistics) and
 **Logs** (events and errors). Bookmark them as `http://<host>/#/traffic` etc.
+
+**Port groups:** TRex always tests on a pair of ports: a **source** port that sends and a
+**destination** port that receives. Traffic therefore runs on **port groups**, never on a
+single port. Each server starts with TRex's pairs (0↔1, 2↔3, …). On the Traffic Profile page
+you can **Edit groups** to choose any source and destination and pick **both directions** (the
+default) or **source → destination only**. A port belongs to one group at most. Each group
+gets its own traffic card, so a server with 4 or more ports can run different profiles on
+different groups at once. The profile is loaded "forward" on the source and "reverse" on the
+destination. Groups are stored with the server entry on the GUI server (D-021).
 
 **Stopping traffic:** the red **Stop traffic** button in the header is active on every page
 whenever any port on the TRex server is sending, whoever started it (this GUI, the TRex

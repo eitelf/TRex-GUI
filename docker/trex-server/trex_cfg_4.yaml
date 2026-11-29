@@ -1,0 +1,20 @@
+# Four ports as two memif loopback pairs: 0<->1 and 2<->3 (port groups / >2 ports, #21).
+# Selected with TREX_PORTS=4 (see entrypoint.sh). Same software mode as the 2-port config.
+- version: 2
+  port_limit: 4
+  low_end: true
+  low_end_core: 0
+  interfaces:
+    - "--vdev=net_memif0,role=server,socket=/run/trex-memif-a.sock,id=0"
+    - "--vdev=net_memif1,role=client,socket=/run/trex-memif-a.sock,id=0"
+    - "--vdev=net_memif2,role=server,socket=/run/trex-memif-b.sock,id=0"
+    - "--vdev=net_memif3,role=client,socket=/run/trex-memif-b.sock,id=0"
+  port_info:
+    - ip: 1.1.1.1
+      default_gw: 2.2.2.2
+    - ip: 2.2.2.2
+      default_gw: 1.1.1.1
+    - ip: 3.3.3.3
+      default_gw: 4.4.4.4
+    - ip: 4.4.4.4
+      default_gw: 3.3.3.3

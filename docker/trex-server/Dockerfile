@@ -17,6 +17,7 @@ RUN mkdir -p ${TREX_DIR} \
     && rm /tmp/trex.tgz
 
 COPY trex_cfg.yaml /etc/trex_cfg.yaml
+COPY trex_cfg_4.yaml /etc/trex_cfg_4.yaml
 COPY entrypoint.sh /entrypoint.sh
 RUN sed -i 's/\r$//' /entrypoint.sh && chmod +x /entrypoint.sh
 

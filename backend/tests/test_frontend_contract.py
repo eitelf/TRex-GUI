@@ -18,6 +18,7 @@ PAIRS = {
     "ServerEntryIn": "ServerEntryIn",
     "ServerState": "ServerState",
     "ServerInfo": "ServerInfo",
+    "PortGroup": "PortGroup",
     "PortInfo": "PortInfo",
     "ProfileRequest": "ProfileRequest",
     "StartRequest": "StartRequest",
