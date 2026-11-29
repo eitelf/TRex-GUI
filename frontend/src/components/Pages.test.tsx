@@ -27,7 +27,7 @@ describe("pages (#17)", () => {
     render(<App />);
     expect(within(nav()).getAllByRole("link").map((a) => a.textContent)).toEqual([
       "Server",
-      "Traffic",
+      "Traffic Profile",
       "Telemetry",
       "Logs",
     ]);
@@ -42,7 +42,7 @@ describe("pages (#17)", () => {
     await screen.findByTestId("server-version-Lab A");
     expect(screen.queryByRole("region", { name: "Ports" })).not.toBeInTheDocument();
 
-    await go("Traffic");
+    await go("Traffic Profile");
     expect(window.location.hash).toBe("#/traffic");
     expect(await screen.findByRole("region", { name: "Ports" })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Traffic" })).toBeInTheDocument();
@@ -59,7 +59,7 @@ describe("pages (#17)", () => {
     act(() => {
       window.location.hash = "#/traffic"; // like browser back / a bookmark
     });
-    await waitFor(() => expect(link("Traffic")).toHaveAttribute("aria-current", "page"));
+    await waitFor(() => expect(link("Traffic Profile")).toHaveAttribute("aria-current", "page"));
   });
 
   it("pages that need a connection say so and link to Server; Logs works without one", async () => {
@@ -126,7 +126,7 @@ describe("global Stop (#16)", () => {
     );
     expect(stopAll()).toBeEnabled();
     expect(stopAll()).toHaveTextContent("Stop traffic (1 port)");
-    for (const page of ["Traffic", "Telemetry", "Logs"]) {
+    for (const page of ["Traffic Profile", "Telemetry", "Logs"]) {
       await go(page);
       expect(stopAll()).toBeEnabled();
     }

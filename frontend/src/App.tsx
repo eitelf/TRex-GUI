@@ -305,7 +305,7 @@ export default function App() {
         {page === "server" && connected.length > 0 && (
           <p className="muted">
             Next: acquire ports and start traffic on the{" "}
-            <a href={hrefFor("traffic")}>Traffic page</a>.
+            <a href={hrefFor("traffic")}>Traffic Profile page</a>.
           </p>
         )}
         {page !== "server" && page !== "logs" && shown.length === 0 && needsConnection}

@@ -39,6 +39,8 @@ silently drifting.
 - **Theme follows the OS setting by default** (`prefers-color-scheme`), with a manual
   light/dark override (confirmed 2026-11-29).
 - _Open:_ density (compact vs. comfortable). Default to comfortable until stated.
+- Page names: **Server, Traffic Profile, Telemetry, Logs** ("Traffic" renamed to "Traffic
+  Profile" on 2026-11-29, #19; the URL stays `#/traffic`).
 
 ## Testing depth
 - Proposed (not objected to): unit + contract tests on every PR across all 3 OSes;

@@ -137,7 +137,7 @@ time. The list is stored by the GUI server (`servers.json` in the data directory
 using this GUI sees the same servers. Every page shows **one server** by default; pick which
 one in the header. Tick **Multiple servers** to show several side by side (D-019).
 
-**Pages:** the UI has four pages: **Server** (server database, connect, server info), **Traffic** (ports,
+**Pages:** the UI has four pages: **Server** (server database, connect, server info), **Traffic Profile** (ports,
 profile library, start/stop), **Telemetry** (rates, charts, per-port and pg_id statistics) and
 **Logs** (events and errors). Bookmark them as `http://<host>/#/traffic` etc.
 

@@ -5,7 +5,7 @@ import { useSyncExternalStore } from "react";
 
 export const PAGES = [
   { id: "server", label: "Server" },
-  { id: "traffic", label: "Traffic" },
+  { id: "traffic", label: "Traffic Profile" }, // URL stays #/traffic (#19)
   { id: "telemetry", label: "Telemetry" },
   { id: "logs", label: "Logs" },
 ] as const;

@@ -76,9 +76,10 @@ async function disconnectServer(page: Page, name: string) {
 }
 
 /** Switch pages through the main navigation (#17). */
-async function openPage(page: Page, name: "Server" | "Traffic" | "Telemetry" | "Logs") {
-  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: new RegExp(`^${name}`) }).click();
-  await expect(page).toHaveURL(new RegExp(`#/${name.toLowerCase()}$`));
+const PAGE_IDS = { Server: "server", "Traffic Profile": "traffic", Telemetry: "telemetry", Logs: "logs" };
+async function openPage(page: Page, name: keyof typeof PAGE_IDS) {
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: new RegExp(`^${name}(\\s|$)`) }).click(); // Logs may carry an error badge
+  await expect(page).toHaveURL(new RegExp(`#/${PAGE_IDS[name]}$`));
 }
 
 test("refused connection shows a distinct error (#5)", async ({ page }) => {
@@ -98,7 +99,7 @@ test("refused connection shows a distinct error (#5)", async ({ page }) => {
 test("connect, acquire, load, transmit, control and release (#5 #6 #7)", async ({ page }) => {
   await openFresh(page);
   await connectServer(page, MAIN, { host: HOST! });
-  await openPage(page, "Traffic");
+  await openPage(page, "Traffic Profile");
 
   // ports view: force-acquire both ports (a previous run may have left an owner)
   await expect(page.getByRole("table", { name: "Port list" }).getByRole("row")).toHaveCount(3);
@@ -151,7 +152,7 @@ const PGID_PROFILE = path.resolve(
 test("live telemetry, pg_id latency and event log (#9 #10)", async ({ page }) => {
   await openFresh(page);
   await connectServer(page, MAIN, { host: HOST! });
-  await openPage(page, "Traffic");
+  await openPage(page, "Traffic Profile");
 
   await page.getByRole("button", { name: "Force acquire…" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Force acquire" }).click();
@@ -192,7 +193,7 @@ test("live telemetry, pg_id latency and event log (#9 #10)", async ({ page }) =>
   await shot(page, "telemetry");
 
   // the duration elapses -> TRex sends an async event that reaches the log (#10)
-  await openPage(page, "Traffic");
+  await openPage(page, "Traffic Profile");
   await expect(page.getByTestId("state-0")).toHaveText("Streams loaded", { timeout: 60_000 });
   await openPage(page, "Logs");
   const log = page.getByRole("table", { name: "Events" });
@@ -205,7 +206,7 @@ test("live telemetry, pg_id latency and event log (#9 #10)", async ({ page }) =>
   await page.getByRole("button", { name: "Clear", exact: true }).click();
   await expect(page.getByText("No events yet.")).toBeVisible();
 
-  await openPage(page, "Traffic");
+  await openPage(page, "Traffic Profile");
   await page.getByRole("button", { name: "Remove all streams" }).click();
   await page.getByLabel("Select all ports").check();
   await page.getByRole("button", { name: "Release" }).click();
@@ -215,7 +216,7 @@ test("live telemetry, pg_id latency and event log (#9 #10)", async ({ page }) =>
 test("profile library: pick and run TRex example profiles (#15)", async ({ page }) => {
   await openFresh(page);
   await connectServer(page, MAIN, { host: HOST! });
-  await openPage(page, "Traffic");
+  await openPage(page, "Traffic Profile");
   await page.getByRole("button", { name: "Force acquire…" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Force acquire" }).click();
   await expect(youTags(page)).toHaveCount(2);
@@ -235,7 +236,7 @@ test("profile library: pick and run TRex example profiles (#15)", async ({ page 
   await expect(state(page, 0)).toHaveText("Transmitting");
   await openPage(page, "Telemetry");
   await expect(page.getByTestId("opackets-0")).not.toHaveText("0");
-  await openPage(page, "Traffic");
+  await openPage(page, "Traffic Profile");
   await page.getByRole("button", { name: "Stop", exact: true }).click();
   await expect(state(page, 0)).toHaveText("Streams loaded");
   await page.getByRole("button", { name: "Remove all streams" }).click();
@@ -267,7 +268,7 @@ test("Stop works on traffic started elsewhere, on every page (#16)", async ({ pa
     await openPage(page, name);
     await expect(stopAll).toBeEnabled(); // running traffic, not ours, any page
   }
-  await openPage(page, "Traffic");
+  await openPage(page, "Traffic Profile");
   await expect(state(page, 0)).toHaveText("Transmitting");
   await expect(page.getByRole("table", { name: "Port list" })).toContainText("e2e-console");
   await shot(page, "foreign-traffic");
@@ -315,7 +316,7 @@ test("central dashboard: two TRex servers, one view by default, several on reque
   const shownSelect = page.getByLabel("Server shown");
   await expect(shownSelect).toHaveValue(/.+/);
   await expect(shownSelect.locator("option:checked")).toHaveText(/^E2E TRex 2/);
-  await openPage(page, "Traffic");
+  await openPage(page, "Traffic Profile");
   await expect(page.getByRole("region", { name: `Server ${B}`, exact: true })).toBeVisible();
   await expect(page.getByRole("region", { name: `Server ${MAIN}`, exact: true })).toHaveCount(0);
 
@@ -360,7 +361,7 @@ test("central dashboard: two TRex servers, one view by default, several on reque
   await expect(stopAll).toHaveText(/Stop traffic \(1 port\)/);
   await stopAll.click();
   await expect(stopAll).toBeDisabled();
-  await openPage(page, "Traffic");
+  await openPage(page, "Traffic Profile");
   await expect(page.getByRole("region", { name: `Server ${B}`, exact: true }).getByTestId("state-0")).toHaveText(
     "Streams loaded",
   );
