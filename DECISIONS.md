@@ -124,6 +124,10 @@ Status values: `Accepted` · `Proposed` (awaiting user confirmation) · `Superse
   not for performance.
 - **Tooling:** `scripts/trex_test_server.py` (build/start/stop/logs/export-client) is the single
   cross-platform entry point used by developers and CI. It runs Docker only, never TRex.
+- **Update 2026-11-29 (CI):** private-repo GitHub runners have 2 vCPUs, and TRex's default
+  thread layout needs a third core (`EAL: core 2 unavailable`). The config sets
+  `low_end: true`, which runs all threads on one core. Verified locally with
+  `--cpuset-cpus=0,1`: 8/8 integration tests pass.
 
 ## D-010 — Load the official client with pip `pyzmq` + `scapy` (cross-platform client)
 - **Date:** 2026-11-29 · **Status:** Accepted
@@ -153,3 +157,20 @@ Status values: `Accepted` · `Proposed` (awaiting user confirmation) · `Superse
 - **Consequence:** the bridge only loads profile files from the local filesystem chosen by the
   local user. It never accepts uploaded code from remote clients unless D-007's token-protected
   remote mode is enabled and the user opts in. This is noted in the UI and the docs.
+
+## D-012 — Bridge API conventions
+- **Date:** 2026-11-29 · **Status:** Accepted
+- **One session per bridge process** (a single local user). Every adapter call runs on that
+  session's single worker thread (`ThreadPoolExecutor(max_workers=1)`), and async handlers
+  await it.
+- **REST** under `/api/...`, with OpenAPI at `/api/openapi.json` and docs at `/api/docs`.
+  Commands are `POST` and return `204`, getters are `GET`. Errors are
+  `{"code", "message"}`, with `TrexGuiError.code` mapped to HTTP status: 409 for state or
+  ownership problems, 422 for an invalid profile, 502 for server or connection failures, and
+  504 for timeouts.
+- **WebSocket** `/api/ws` pushes `hello`, `stats`, `ports` and `events` messages every
+  `--stats-interval` seconds (default 1 s). The poller only polls while a client is connected.
+  The bridge pops async events and keeps the last 500 for `GET /api/events`.
+- **`trex-gui` CLI:** binds `127.0.0.1:8765`. A non-loopback bind requires `--allow-remote`
+  and enforces a bearer token, generated if none is given (D-007). `--demo` uses the fake
+  adapter. The built UI is served from `frontend/dist`, or from a packaged copy later.

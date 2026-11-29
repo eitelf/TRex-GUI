@@ -3,8 +3,8 @@
 An API-first web GUI for [Cisco TRex](https://github.com/cisco-system-traffic-generator/trex-core),
 starting with Stateless (STL) mode.
 
-> **Status:** early MVP. The adapter layer (fake and real STL) and the Docker test server are
-> done. The bridge API and the UI views are in progress; see the
+> **Status:** early MVP. The adapter layer (fake and real STL), the bridge API and the Docker
+> test server are done. The UI views are in progress; see the
 > [issues](https://github.com/eitelf/TRex-GUI/issues).
 
 ## Architecture
@@ -88,3 +88,15 @@ must be green on all three OSes.
 ## License
 
 MIT. TRex itself is a separate project under its own license.
+
+## Running the GUI
+
+```sh
+cd frontend && npm ci && npm run build && cd ..   # build the UI once
+trex-gui --demo                 # simulated TRex, no server needed
+trex-gui --client-path <TRex release or .trex-client>   # real server; connect from the UI
+```
+
+The bridge listens on `127.0.0.1:8765` by default and serves the UI there, with API docs at
+`/api/docs`. To expose it to other machines, pass `--host 0.0.0.0 --allow-remote`; a bearer
+token is then required (D-007).
