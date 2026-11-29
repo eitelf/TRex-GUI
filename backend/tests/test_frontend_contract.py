@@ -15,9 +15,9 @@ TYPES_TS = Path(__file__).resolve().parents[2] / "frontend" / "src" / "api" / "t
 
 # TS interface -> OpenAPI component schema
 PAIRS = {
-    "ConnectionConfig": "ConnectionConfig",
+    "ServerEntryIn": "ServerEntryIn",
+    "ServerState": "ServerState",
     "ServerInfo": "ServerInfo",
-    "SessionState": "SessionState",
     "PortInfo": "PortInfo",
     "ProfileRequest": "ProfileRequest",
     "StartRequest": "StartRequest",

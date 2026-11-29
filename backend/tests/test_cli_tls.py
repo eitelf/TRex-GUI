@@ -186,3 +186,15 @@ def test_cn_fallback_when_all_names_too_long(tmp_path, monkeypatch):
     cert, _ = tls.ensure_self_signed(tmp_path)
     c = x509.load_pem_x509_certificate(cert.read_bytes())
     assert c.subject.get_attributes_for_oid(x509.NameOID.COMMON_NAME)[0].value == "trex-gui"
+
+
+def test_seed_servers(monkeypatch, tmp_path):
+    monkeypatch.setenv("TREX_GUI_SEED_SERVERS", "TRex-Demo=127.0.0.1;Lab B=10.0.0.9:4511")
+    s = cli.build_settings(cli.parse_args(["--data-dir", str(tmp_path)]))
+    assert [(e.name, e.host, e.sync_port, e.async_port) for e in s.seed_servers] == [
+        ("TRex-Demo", "127.0.0.1", 4501, 4500),
+        ("Lab B", "10.0.0.9", 4511, 4510),
+    ]
+    assert s.servers_file == tmp_path / "servers.json"
+    with pytest.raises(SystemExit):
+        cli.parse_seed("no-equals-sign")

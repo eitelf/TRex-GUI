@@ -1,13 +1,15 @@
-"""Bridge API tests using the fake adapter (no TRex server needed). Refs #4."""
+"""Bridge API tests using the fake adapter (no TRex server needed). Refs #4, #16, #18."""
 
 from __future__ import annotations
 
+import json
 import threading
 
 import pytest
 from fastapi.testclient import TestClient
 
 from trex_gui.adapter import FakeTrexAdapter
+from trex_gui.servers import ServerEntryIn
 from trex_gui.service.api import BridgeSettings, create_app, is_loopback
 
 
@@ -20,7 +22,8 @@ class RecordingFake(FakeTrexAdapter):
 
     def __getattribute__(self, name):
         attr = super().__getattribute__(name)
-        if callable(attr) and not name.startswith("_") and name != "threads":
+        # is_connected() is a flag read the session manager may do from the event loop
+        if callable(attr) and not name.startswith("_") and name not in ("threads", "is_connected"):
 
             def wrapped(*a, **k):
                 object.__getattribute__(self, "threads").add(threading.current_thread().name)
@@ -31,111 +34,216 @@ class RecordingFake(FakeTrexAdapter):
 
 
 @pytest.fixture
-def fake() -> RecordingFake:
-    return RecordingFake(port_count=2)
+def made() -> list[RecordingFake]:
+    """Every adapter the bridge created (one per connected server)."""
+    return []
 
 
 @pytest.fixture
-def client(fake):
-    app = create_app(lambda: fake, BridgeSettings(stats_interval=0.05))
+def client(made):
+    def factory():
+        made.append(RecordingFake(port_count=2))
+        return made[-1]
+
+    app = create_app(factory, BridgeSettings(stats_interval=0.05))
     with TestClient(app) as c:
         yield c
 
 
-def connect(c: TestClient):
-    r = c.post("/api/session/connect", json={"host": "127.0.0.1", "username": "ui"})
+def add_server(c: TestClient, name: str = "Lab A", host: str = "10.0.0.1", **kw) -> str:
+    r = c.post("/api/servers", json={"name": name, "host": host, **kw})
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+def connect(c: TestClient, name: str = "Lab A") -> str:
+    sid = add_server(c, name)
+    r = c.post(f"/api/servers/{sid}/connect")
     assert r.status_code == 200, r.text
-    return r.json()
+    return sid
 
 
 def test_openapi_schema_served(client):
-    r = client.get("/api/openapi.json")
-    assert r.status_code == 200
-    paths = r.json()["paths"]
-    assert "/api/session/connect" in paths and "/api/traffic/start" in paths
+    paths = client.get("/api/openapi.json").json()["paths"]
+    assert {
+        "/api/servers",
+        "/api/servers/{sid}/connect",
+        "/api/servers/{sid}/traffic/start",
+    } <= set(paths)
 
 
-def test_not_connected_is_409(client):
-    r = client.get("/api/ports")
-    assert r.status_code == 409
-    assert r.json()["code"] == "not_connected"
+# --- server database (#18) ---------------------------------------------------------------
+def test_server_crud_and_unique_names(client):
+    sid = add_server(client, "Lab A", "10.0.0.1", sync_port=4511)
+    (s,) = client.get("/api/servers").json()
+    assert (s["name"], s["host"], s["sync_port"], s["connected"]) == (
+        "Lab A",
+        "10.0.0.1",
+        4511,
+        False,
+    )
+    assert s["last_connected_at"] is None and s["created_at"] > 0
+    r = client.post("/api/servers", json={"name": " lab a ", "host": "x"})
+    assert r.status_code == 409 and r.json()["code"] == "name_conflict"
+    r = client.put(f"/api/servers/{sid}", json={"name": "Lab A (rack 3)", "host": "10.0.0.9"})
+    assert r.status_code == 200 and r.json()["host"] == "10.0.0.9"
+    assert client.delete(f"/api/servers/{sid}").status_code == 204
+    assert client.get("/api/servers").json() == []
+    r = client.delete(f"/api/servers/{sid}")
+    assert r.status_code == 404 and r.json()["code"] == "server_not_found"
 
 
-def test_connect_and_session_state(client):
-    info = connect(client)
-    assert info["port_count"] == 2
-    s = client.get("/api/session").json()
-    assert s["connected"] and s["config"]["username"] == "ui"
-    assert client.post("/api/session/disconnect").status_code == 204
-    assert client.get("/api/session").json()["connected"] is False
+@pytest.mark.parametrize(
+    "bad", [{"name": "", "host": "h"}, {"name": "x", "host": "  "}, {"name": "x" * 65, "host": "h"}]
+)
+def test_server_validation(client, bad):
+    assert client.post("/api/servers", json=bad).status_code == 422
+
+
+def test_connect_sets_last_connected_and_disconnect(client):
+    sid = connect(client)
+    (s,) = client.get("/api/servers").json()
+    assert s["connected"] and s["info"]["port_count"] == 2 and s["last_connected_at"] > 0
+    assert client.post(f"/api/servers/{sid}/disconnect").status_code == 204
+    (s,) = client.get("/api/servers").json()
+    assert not s["connected"] and s["info"] is None and s["last_connected_at"] > 0
+
+
+def test_store_persists_across_restarts(tmp_path):
+    path = tmp_path / "servers.json"
+    with TestClient(create_app(FakeTrexAdapter, BridgeSettings(servers_file=path))) as c:
+        sid = add_server(c, "Persistent", "10.9.9.9")
+        c.post(f"/api/servers/{sid}/connect")
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert saved["version"] == 1 and saved["servers"][0]["name"] == "Persistent"
+    with TestClient(create_app(FakeTrexAdapter, BridgeSettings(servers_file=path))) as c:
+        (s,) = c.get("/api/servers").json()
+        assert s["id"] == sid and s["last_connected_at"] and not s["connected"]
+
+
+def test_corrupt_store_is_moved_aside(tmp_path):
+    path = tmp_path / "servers.json"
+    path.write_text("{not json", encoding="utf-8")
+    with TestClient(create_app(FakeTrexAdapter, BridgeSettings(servers_file=path))) as c:
+        assert c.get("/api/servers").json() == []
+    assert list(tmp_path.glob("servers.broken-*.json"))
+
+
+def test_seed_only_into_empty_store(tmp_path):
+    seed = [ServerEntryIn(name="Demo", host="demo")]
+    path = tmp_path / "s.json"
+    for _ in range(2):
+        with TestClient(
+            create_app(FakeTrexAdapter, BridgeSettings(servers_file=path, seed_servers=seed))
+        ) as c:
+            assert [s["name"] for s in c.get("/api/servers").json()] == ["Demo"]
+
+
+def test_delete_disconnects(client, made):
+    sid = connect(client)
+    assert client.delete(f"/api/servers/{sid}").status_code == 204
+    assert not made[-1].is_connected()
+
+
+# --- several servers at once (central dashboard, #18) --------------------------------------
+def test_multiple_servers_are_independent(client, made):
+    a, b = connect(client, "Lab A"), connect(client, "Lab B")
+    assert len(made) == 2 and made[0] is not made[1]
+    client.post(f"/api/servers/{a}/ports/acquire", json={"ports": [0]})
+    client.post(f"/api/servers/{a}/traffic/profile", json={"path": "udp.py", "ports": [0]})
+    client.post(f"/api/servers/{a}/traffic/start", json={"ports": [0], "mult": "10kpps"})
+    pa = {p["port_id"]: p for p in client.get(f"/api/servers/{a}/ports").json()}
+    pb = {p["port_id"]: p for p in client.get(f"/api/servers/{b}/ports").json()}
+    assert pa[0]["state"] == "transmitting" and pb[0]["state"] == "idle"
+    assert client.get(f"/api/servers/{b}/stats").json()["total"]["tx_pps"] == 0
+    # each server has its own worker thread
+    assert made[0].threads.isdisjoint(made[1].threads)
+    assert all(
+        t.startswith(f"trex-{sid}") for sid, f in ((a, made[0]), (b, made[1])) for t in f.threads
+    )
+    client.post(f"/api/servers/{a}/disconnect")
+    assert client.get(f"/api/servers/{b}/ports").status_code == 200
+
+
+def test_not_connected_and_unknown_server(client):
+    sid = add_server(client)
+    r = client.get(f"/api/servers/{sid}/ports")
+    assert r.status_code == 409 and r.json()["code"] == "not_connected"
+    assert client.get("/api/servers/0000deadbeef/ports").status_code == 404
 
 
 def test_traffic_flow_over_rest(client):
-    connect(client)
-    assert client.post("/api/ports/acquire", json={"ports": [0, 1]}).status_code == 204
-    r = client.post("/api/traffic/profile", json={"path": "udp.py", "ports": [0]})
-    assert r.status_code == 204
+    sid = connect(client)
+    base = f"/api/servers/{sid}"
+    assert client.post(f"{base}/ports/acquire", json={"ports": [0, 1]}).status_code == 204
     assert (
-        client.post("/api/traffic/start", json={"ports": [0], "mult": "10kpps"}).status_code == 204
+        client.post(f"{base}/traffic/profile", json={"path": "udp.py", "ports": [0]}).status_code
+        == 204
     )
-    ports = {p["port_id"]: p for p in client.get("/api/ports").json()}
-    assert ports[0]["state"] == "transmitting"
-    stats = client.get("/api/stats").json()
+    r = client.post(f"{base}/traffic/start", json={"ports": [0], "mult": "10kpps"})
+    assert r.status_code == 204
+    stats = client.get(f"{base}/stats").json()
     assert "global" in stats and stats["ports"]["0"]["tx_pps"] == 10_000
     for path in ("pause", "resume", "stop"):
-        assert client.post(f"/api/traffic/{path}", json={"ports": [0]}).status_code == 204
-    r = client.post("/api/traffic/update", json={"ports": [0], "mult": "2"})
-    assert r.status_code == 409 and r.json()["code"] == "invalid_state"  # not active anymore
-    assert client.post("/api/stats/clear", json={}).status_code == 204
+        assert client.post(f"{base}/traffic/{path}", json={"ports": [0]}).status_code == 204
+    r = client.post(f"{base}/traffic/update", json={"ports": [0], "mult": "2"})
+    assert r.status_code == 409 and r.json()["code"] == "invalid_state"
+    assert client.post(f"{base}/stats/clear", json={}).status_code == 204
 
 
 def test_error_mapping(client):
-    connect(client)
-    r = client.post("/api/traffic/start", json={"ports": [0]})
+    sid = connect(client)
+    base = f"/api/servers/{sid}"
+    r = client.post(f"{base}/traffic/start", json={"ports": [0]})
     assert r.status_code == 409 and r.json()["code"] == "port_not_acquired"
-    client.post("/api/ports/acquire", json={"ports": [0]})
-    r = client.post("/api/traffic/profile", json={"path": "evil.exe", "ports": [0]})
+    client.post(f"{base}/ports/acquire", json={"ports": [0]})
+    r = client.post(f"{base}/traffic/profile", json={"path": "evil.exe", "ports": [0]})
     assert r.status_code == 422 and r.json()["code"] == "invalid_profile"
-    assert client.post("/api/traffic/start", json={"ports": []}).status_code == 422  # validation
+    assert client.post(f"{base}/traffic/start", json={"ports": []}).status_code == 422
 
 
-def test_connection_failure_is_502():
-    app = create_app(lambda: FakeTrexAdapter(reachable=False))
-    with TestClient(app) as c:
-        r = c.post("/api/session/connect", json={"host": "10.0.0.1"})
+def test_connection_failure_is_502_and_not_marked_connected():
+    with TestClient(create_app(lambda: FakeTrexAdapter(reachable=False))) as c:
+        sid = add_server(c)
+        r = c.post(f"/api/servers/{sid}/connect")
         assert r.status_code == 502 and r.json()["code"] == "connection_failed"
+        (s,) = c.get("/api/servers").json()
+        assert not s["connected"] and s["last_connected_at"] is None
 
 
-def test_all_adapter_calls_run_on_one_worker_thread(client, fake):
-    connect(client)
-    client.post("/api/ports/acquire", json={"ports": [0]})
-    client.get("/api/ports")
-    client.get("/api/stats")
-    assert len(fake.threads) == 1
-    assert next(iter(fake.threads)).startswith("trex-session")
-
-
-def test_websocket_pushes_stats_ports_and_events(client):
-    connect(client)
-    client.post("/api/ports/acquire", json={"ports": [0]})
+def test_websocket_pushes_tagged_with_server(client):
+    sid = connect(client)
+    client.post(f"/api/servers/{sid}/ports/acquire", json={"ports": [0]})
     with client.websocket_connect("/api/ws") as ws:
         assert ws.receive_json()["type"] == "hello"
-        seen = set()
-        for _ in range(10):
-            seen.add(ws.receive_json()["type"])
-            if {"stats", "ports", "events"} <= seen:
+        servers = ws.receive_json()
+        assert servers["type"] == "servers" and servers["data"][0]["connected"]
+        seen = {}
+        for _ in range(20):
+            msg = ws.receive_json()
+            seen[msg["type"]] = msg
+            if {"stats", "ports", "pgids", "events"} <= set(seen):
                 break
-        assert {"stats", "ports", "events"} <= seen
-    assert client.get("/api/events").json()
+        assert {"stats", "ports", "pgids", "events"} <= set(seen)
+        assert seen["stats"]["server"] == sid and seen["ports"]["server"] == sid
+        assert all(e["server"] == sid for e in seen["events"]["data"])
 
 
-def test_token_required_when_configured(fake):
-    app = create_app(lambda: fake, BridgeSettings(token="s3cret"))
+def test_websocket_announces_server_list_changes(client):
+    with client.websocket_connect("/api/ws") as ws:
+        ws.receive_json()  # hello
+        assert ws.receive_json() == {"type": "servers", "data": []}
+        add_server(client, "New")
+        msg = ws.receive_json()
+        assert msg["type"] == "servers" and msg["data"][0]["name"] == "New"
+
+
+def test_token_required_when_configured():
+    app = create_app(FakeTrexAdapter, BridgeSettings(token="s3cret"))
     with TestClient(app) as c:
         assert c.get("/api/health").status_code == 401
         assert c.get("/api/health", headers={"Authorization": "Bearer nope"}).status_code == 401
-        ok = c.get("/api/health", headers={"Authorization": "Bearer s3cret"})
-        assert ok.status_code == 200
+        assert c.get("/api/health", headers={"Authorization": "Bearer s3cret"}).status_code == 200
 
 
 @pytest.mark.parametrize(
@@ -152,47 +260,40 @@ def test_is_loopback(host, loop):
     assert is_loopback(host) is loop
 
 
-def test_websocket_pushes_pgids(client):
-    connect(client)
-    client.post("/api/ports/acquire", json={"ports": [0]})
-    client.post("/api/traffic/profile", json={"path": "udp_pgid.py", "ports": [0]})
-    client.post("/api/traffic/start", json={"ports": [0]})
-    assert [f["pg_id"] for f in client.get("/api/stats/pgids").json()["flow"]] == [7, 8]
-    with client.websocket_connect("/api/ws") as ws:
-        for _ in range(20):
-            msg = ws.receive_json()
-            if msg["type"] == "pgids":
-                assert msg["data"]["latency"][0]["pg_id"] == 8
-                break
-        else:
-            pytest.fail("no pgids message")
-
-
-def test_api_errors_are_recorded_as_events_with_seq(client):
-    connect(client)
-    r = client.post("/api/traffic/start", json={"ports": [0]})
-    assert r.status_code == 409
+def test_api_errors_are_recorded_as_events_with_server(client):
+    sid = connect(client)
+    assert client.post(f"/api/servers/{sid}/traffic/start", json={"ports": [0]}).status_code == 409
     events = client.get("/api/events").json()
-    err = [e for e in events if e["source"] == "api"]
-    assert err and err[-1]["severity"] == "error"
-    assert "traffic/start" in err[-1]["message"] and "port_not_acquired" in err[-1]["message"]
+    err = [e for e in events if e["source"] == "api"][-1]
+    assert err["severity"] == "error" and err["server"] == sid
+    assert err["message"].startswith("[port_not_acquired] traffic/start:")
     seqs = [e["seq"] for e in events]
     assert seqs == sorted(seqs) and len(set(seqs)) == len(seqs) and seqs[0] >= 1
 
 
 def test_events_clear(client):
-    connect(client)
-    client.post("/api/traffic/start", json={"ports": [0]})
+    sid = connect(client)
+    client.post(f"/api/servers/{sid}/traffic/start", json={"ports": [0]})
     assert client.get("/api/events").json()
     assert client.post("/api/events/clear").status_code == 204
     assert client.get("/api/events").json() == []
 
 
-def test_stop_force_over_api(client, fake):
-    connect(client)
-    fake.simulate_foreign_traffic(1, owner="console")
-    r = client.post("/api/traffic/stop", json={"ports": [1]})
+def test_stop_force_over_api(client, made):
+    sid = connect(client)
+    made[-1].simulate_foreign_traffic(1, owner="console")
+    r = client.post(f"/api/servers/{sid}/traffic/stop", json={"ports": [1]})
     assert r.status_code == 409 and r.json()["code"] == "port_not_acquired"
-    assert client.post("/api/traffic/stop", json={"ports": [1], "force": True}).status_code == 204
-    ports = {p["port_id"]: p for p in client.get("/api/ports").json()}
+    r = client.post(f"/api/servers/{sid}/traffic/stop", json={"ports": [1], "force": True})
+    assert r.status_code == 204
+    ports = {p["port_id"]: p for p in client.get(f"/api/servers/{sid}/ports").json()}
     assert ports[1]["state"] == "streams" and ports[1]["owner"] is None
+
+
+def test_pgids_over_rest(client):
+    sid = connect(client)
+    base = f"/api/servers/{sid}"
+    client.post(f"{base}/ports/acquire", json={"ports": [0]})
+    client.post(f"{base}/traffic/profile", json={"path": "udp_pgid.py", "ports": [0]})
+    client.post(f"{base}/traffic/start", json={"ports": [0]})
+    assert [f["pg_id"] for f in client.get(f"{base}/stats/pgids").json()["flow"]] == [7, 8]

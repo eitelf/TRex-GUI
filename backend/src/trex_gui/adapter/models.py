@@ -117,6 +117,7 @@ class Event(BaseModel):
     source: str = "server"  # server | local (TRex client) | bridge | api
     message: str
     seq: int = 0  # assigned by the bridge; unique per bridge process
+    server: str | None = None  # server database id the event belongs to (#18); None = bridge
 
 
 class FlowStats(BaseModel):

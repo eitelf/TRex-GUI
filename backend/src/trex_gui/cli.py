@@ -18,6 +18,7 @@ from urllib.parse import quote
 from . import __version__
 from .adapter import FakeTrexAdapter, TrexAdapter
 from .profiles import default_sources
+from .servers import ServerEntryIn
 from .service.api import BridgeSettings, create_app, is_loopback
 from .tls import TlsError, check_pair, default_data_dir, describe, ensure_self_signed
 
@@ -103,7 +104,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--data-dir",
         type=Path,
         default=None,
-        help="directory for generated files such as the self-signed certificate "
+        help="directory for the server database (servers.json) and generated files such as "
+        "the self-signed certificate "
         "[TREX_GUI_DATA_DIR, systemd STATE_DIRECTORY]",
     )
     p.add_argument(
@@ -111,6 +113,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=_env("TREX_GUI_TOKEN"),
         help="optional API token for scripted clients (the web UI does not send one) "
         "[TREX_GUI_TOKEN]",
+    )
+    p.add_argument(
+        "--seed-server",
+        action="append",
+        default=[x for x in (_env("TREX_GUI_SEED_SERVERS", "") or "").split(";") if x.strip()],
+        help="NAME=HOST[:RPC[:ASYNC]] added to the server database when it is empty "
+        "(repeatable) [TREX_GUI_SEED_SERVERS, ';' separated]",
     )
     p.add_argument(
         "--demo",
@@ -161,12 +170,32 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return a
 
 
+def parse_seed(text: str) -> ServerEntryIn:
+    """'Lab A=10.0.0.5:4501:4500' -> server entry (ports optional)."""
+    name, sep, addr = text.partition("=")
+    if not sep or not name.strip() or not addr.strip():
+        sys.exit(f"--seed-server must look like NAME=HOST[:RPC[:ASYNC]], got {text!r}")
+    host, *ports = addr.strip().split(":")
+    try:
+        rpc = int(ports[0]) if ports else 4501
+        asyn = int(ports[1]) if len(ports) > 1 else rpc - 1
+    except ValueError:
+        sys.exit(f"--seed-server ports must be numbers: {text!r}")
+    return ServerEntryIn(name=name.strip(), host=host, sync_port=rpc, async_port=asyn)
+
+
 def build_settings(args: argparse.Namespace) -> BridgeSettings:
+    data_dir = args.data_dir or default_data_dir()
+    seed = [parse_seed(x) for x in args.seed_server]
+    if args.demo and not seed:  # something to click on in demo mode (#18)
+        seed = [ServerEntryIn(name="Demo TRex (simulated)", host="demo.trex.local")]
     return BridgeSettings(
         stats_interval=args.stats_interval,
         token=args.token,
         static_dir=args.static_dir or default_static_dir(),
         profile_sources=default_sources(args.client_path, args.profile_dir),
+        servers_file=data_dir / ("servers-demo.json" if args.demo else "servers.json"),
+        seed_servers=seed,
     )
 
 

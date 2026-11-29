@@ -56,3 +56,55 @@ class Session:
         except Exception:  # best effort on shutdown
             pass
         self._executor.shutdown(wait=False, cancel_futures=True)
+
+
+class SessionManager:
+    """Several TRex servers connected at the same time (#18, D-019): one Session (adapter +
+    worker thread) per saved server id. Sessions never share threads, so a slow or stuck
+    server cannot block the others."""
+
+    def __init__(self, adapter_factory: Callable[[], TrexAdapter]) -> None:
+        self._factory = adapter_factory
+        self._sessions: dict[str, Session] = {}
+
+    def get(self, server_id: str) -> Session:
+        from ..adapter import NotConnectedError
+
+        s = self._sessions.get(server_id)
+        if s is None or not s.adapter.is_connected():
+            raise NotConnectedError("this server is not connected")
+        return s
+
+    def connected(self) -> dict[str, Session]:
+        return {k: s for k, s in self._sessions.items() if s.adapter.is_connected()}
+
+    def is_connected(self, server_id: str) -> bool:
+        s = self._sessions.get(server_id)
+        return s is not None and s.adapter.is_connected()
+
+    async def connect(self, server_id: str, config: ConnectionConfig) -> ServerInfo:
+        old = self._sessions.pop(server_id, None)
+        if old is not None:
+            await asyncio.get_running_loop().run_in_executor(None, old.close)
+        session = Session(self._factory(), name=f"trex-{server_id}")
+        try:
+            info = await session.connect(config)
+        except BaseException:
+            await asyncio.get_running_loop().run_in_executor(None, session.close)
+            raise
+        self._sessions[server_id] = session
+        return info
+
+    async def disconnect(self, server_id: str) -> None:
+        s = self._sessions.pop(server_id, None)
+        if s is None:
+            return
+        try:
+            await s.disconnect()
+        finally:
+            await asyncio.get_running_loop().run_in_executor(None, s.close)
+
+    def close_all(self) -> None:
+        for s in self._sessions.values():
+            s.close()
+        self._sessions.clear()

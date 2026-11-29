@@ -49,3 +49,15 @@ class ClientNotFoundError(TrexGuiError):
     """The official TRex Python client could not be located/imported (TREX_CLIENT_PATH)."""
 
     code = "client_not_found"
+
+
+class ServerNotFoundError(TrexGuiError):
+    """No saved server with that id (server database, #18)."""
+
+    code = "server_not_found"
+
+
+class NameConflictError(TrexGuiError):
+    """A saved server with that name already exists (#18)."""
+
+    code = "name_conflict"

@@ -1,6 +1,8 @@
-"""Local bridge API (REST + WebSocket) between the web UI and the adapter (D-002, D-006, D-007).
+"""Local bridge API (REST + WebSocket) between the web UI and the adapters (D-002, D-012, D-019).
 
-The UI talks only to this API, never to TRex directly.
+The UI talks only to this API, never to TRex directly. Since #18 the bridge is a central
+dashboard: a server database (``/api/servers``) and any number of concurrently connected TRex
+servers, each addressed as ``/api/servers/{id}/...``.
 """
 
 from __future__ import annotations
@@ -10,6 +12,7 @@ import contextlib
 import hmac
 import ipaddress
 import logging
+import re
 import time
 from collections import deque
 from collections.abc import AsyncIterator, Callable
@@ -25,7 +28,6 @@ from pydantic import BaseModel, Field
 from .. import __version__
 from ..adapter import TrexAdapter, TrexGuiError
 from ..adapter.models import (
-    ConnectionConfig,
     Event,
     EventSeverity,
     PgidStats,
@@ -36,7 +38,8 @@ from ..adapter.models import (
     StatsSnapshot,
 )
 from ..profiles import ProfileCatalog, ProfileLibrary
-from .session import Session
+from ..servers import ServerEntry, ServerEntryIn, ServerStore
+from .session import SessionManager
 
 log = logging.getLogger("trex_gui.bridge")
 
@@ -51,6 +54,8 @@ HTTP_STATUS = {
     "port_owned": 409,
     "invalid_profile": 422,
     "invalid_state": 409,
+    "server_not_found": 404,
+    "name_conflict": 409,
     "trex_error": 502,
 }
 
@@ -58,14 +63,18 @@ HTTP_STATUS = {
 @dataclass
 class BridgeSettings:
     stats_interval: float = 1.0  # seconds between WebSocket pushes (default 1 Hz)
-    token: str | None = None  # required when the bridge listens beyond loopback (D-007)
+    token: str | None = None  # optional API token for scripted clients (D-015)
     static_dir: Path | None = None  # built UI (frontend/dist)
     event_history: int = 500
     # profile library (#15): (label, folder) pairs, e.g. TRex examples + custom folders
     profile_sources: list[tuple[str, Path]] = field(default_factory=list)
+    # server database (#18): JSON file; None = in memory only (tests)
+    servers_file: Path | None = None
+    # entries created on first start when the database is empty (e.g. demo mode)
+    seed_servers: list[ServerEntryIn] = field(default_factory=list)
 
 
-# --- request bodies -------------------------------------------------------------------
+# --- request / response bodies --------------------------------------------------------
 class PortsBody(BaseModel):
     ports: list[int] = Field(min_length=1)
 
@@ -91,11 +100,11 @@ class StatsClearBody(BaseModel):
     ports: list[int] | None = None
 
 
-class SessionState(BaseModel):
-    connected: bool
-    server: ServerInfo | None = None
-    config: ConnectionConfig | None = None
-    bridge_version: str = __version__
+class ServerState(ServerEntry):
+    """A saved server plus its live connection state."""
+
+    connected: bool = False
+    info: ServerInfo | None = None
 
 
 class ErrorBody(BaseModel):
@@ -113,8 +122,11 @@ def is_loopback(host: str) -> bool:
         return False
 
 
+_SERVER_PATH = re.compile(r"^/api/servers/([0-9a-f]+)(/|$)")
+
+
 class Hub:
-    """Fan-out of stats/events/ports to connected WebSocket clients."""
+    """Fan-out of stats/ports/events/server list to connected WebSocket clients."""
 
     def __init__(self, history: int) -> None:
         self.clients: set[WebSocket] = set()
@@ -148,24 +160,58 @@ def create_app(
     adapter_factory: Callable[[], TrexAdapter], settings: BridgeSettings | None = None
 ) -> FastAPI:
     settings = settings or BridgeSettings()
-    session = Session(adapter_factory())
+    store = ServerStore(settings.servers_file)
+    if not store.list():
+        for seed in settings.seed_servers:
+            store.create(seed)
+    sessions = SessionManager(adapter_factory)
     hub = Hub(settings.event_history)
 
-    async def poll_once() -> None:
-        if not session.adapter.is_connected():
-            return
+    def server_states() -> list[ServerState]:
+        live = sessions.connected()
+        return [
+            ServerState(
+                **e.model_dump(),
+                connected=e.id in live,
+                info=live[e.id].server if e.id in live else None,
+            )
+            for e in store.list()
+        ]
+
+    async def push_servers() -> None:
+        await hub.broadcast(
+            {"type": "servers", "data": [s.model_dump(mode="json") for s in server_states()]}
+        )
+
+    async def poll_server(server_id: str) -> None:
+        s = sessions.get(server_id)
         try:
-            stats: StatsSnapshot = await session.call(session.adapter.get_stats)
-            ports: list[PortInfo] = await session.call(session.adapter.get_ports)
-            pgids: PgidStats = await session.call(session.adapter.get_pgid_stats)
-            events: list[Event] = await session.call(session.adapter.pop_events)
+            stats: StatsSnapshot = await s.call(s.adapter.get_stats)
+            ports: list[PortInfo] = await s.call(s.adapter.get_ports)
+            pgids: PgidStats = await s.call(s.adapter.get_pgid_stats)
+            events: list[Event] = await s.call(s.adapter.pop_events)
         except TrexGuiError as e:
-            await hub.record([_error_event("bridge", e.message)])
+            await hub.record([_error_event("bridge", e.message, server=server_id)])
             return
-        await hub.broadcast({"type": "stats", "data": stats.model_dump(mode="json", by_alias=True)})
-        await hub.broadcast({"type": "ports", "data": [p.model_dump(mode="json") for p in ports]})
-        await hub.broadcast({"type": "pgids", "data": pgids.model_dump(mode="json")})
+        tag = {"server": server_id}
+        await hub.broadcast(
+            {"type": "stats", **tag, "data": stats.model_dump(mode="json", by_alias=True)}
+        )
+        await hub.broadcast(
+            {"type": "ports", **tag, "data": [p.model_dump(mode="json") for p in ports]}
+        )
+        await hub.broadcast({"type": "pgids", **tag, "data": pgids.model_dump(mode="json")})
+        for ev in events:
+            ev.server = server_id
         await hub.record(events)
+
+    async def poll_once() -> None:
+        # servers are polled concurrently: each has its own worker thread (D-019)
+        ids = list(sessions.connected())
+        results = await asyncio.gather(*(poll_server(i) for i in ids), return_exceptions=True)
+        for sid, r in zip(ids, results, strict=True):
+            if isinstance(r, Exception) and not isinstance(r, TrexGuiError):
+                log.error("polling server %s failed: %r", sid, r)
 
     async def poller() -> None:
         while True:
@@ -185,7 +231,7 @@ def create_app(
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await task
-            await asyncio.get_running_loop().run_in_executor(None, session.close)
+            await asyncio.get_running_loop().run_in_executor(None, sessions.close_all)
 
     app = FastAPI(
         title="TRex GUI bridge",
@@ -195,7 +241,8 @@ def create_app(
         redoc_url=None,
         lifespan=lifespan,
     )
-    app.state.session = session
+    app.state.sessions = sessions
+    app.state.store = store
     app.state.hub = hub
     app.state.settings = settings
     app.state.poll_once = poll_once
@@ -218,97 +265,144 @@ def create_app(
 
     @app.exception_handler(TrexGuiError)
     async def trex_error(request: Request, exc: TrexGuiError) -> JSONResponse:
-        action = request.url.path.removeprefix("/api/")
-        await hub.record([_error_event("api", f"{action}: {exc.message}", exc.code)])
+        path = request.url.path
+        m = _SERVER_PATH.match(path)
+        action = _SERVER_PATH.sub("", path).removeprefix("/api/") or "server"
+        await hub.record(
+            [_error_event("api", f"{action}: {exc.message}", exc.code, server=m and m.group(1))]
+        )
         return JSONResponse(
             ErrorBody(code=exc.code, message=exc.message).model_dump(),
             status_code=HTTP_STATUS.get(exc.code, 502),
         )
 
-    errors: dict[int | str, dict[str, Any]] = {409: {"model": ErrorBody}, 502: {"model": ErrorBody}}
-    a = session.adapter
+    errors: dict[int | str, dict[str, Any]] = {
+        404: {"model": ErrorBody},
+        409: {"model": ErrorBody},
+        502: {"model": ErrorBody},
+    }
 
-    # --- session ----------------------------------------------------------------------
     @app.get("/api/health")
     async def health() -> dict[str, str]:
         return {"status": "ok", "version": __version__}
 
-    @app.get("/api/session", response_model=SessionState)
-    async def get_session() -> SessionState:
-        return SessionState(
-            connected=a.is_connected(), server=session.server, config=session.config
-        )
+    # --- server database (#18) ---------------------------------------------------------
+    @app.get("/api/servers", response_model=list[ServerState])
+    async def list_servers() -> list[ServerState]:
+        return server_states()
 
-    @app.post("/api/session/connect", response_model=ServerInfo, responses=errors)
-    async def connect(cfg: ConnectionConfig) -> ServerInfo:
-        return await session.connect(cfg)
+    @app.post("/api/servers", response_model=ServerState, status_code=201, responses=errors)
+    async def create_server(body: ServerEntryIn) -> ServerState:
+        entry = store.create(body)
+        await push_servers()
+        return ServerState(**entry.model_dump())
 
-    @app.post("/api/session/disconnect", status_code=204)
-    async def disconnect() -> None:
-        await session.disconnect()
+    @app.put("/api/servers/{sid}", response_model=ServerState, responses=errors)
+    async def update_server(sid: str, body: ServerEntryIn) -> ServerState:
+        """Changes to address/ports/user apply on the next connect."""
+        entry = store.update(sid, body)
+        await push_servers()
+        return next(s for s in server_states() if s.id == entry.id)
+
+    @app.delete("/api/servers/{sid}", status_code=204, responses=errors)
+    async def delete_server(sid: str) -> None:
+        store.get(sid)
+        await sessions.disconnect(sid)
+        store.delete(sid)
+        await push_servers()
+
+    @app.post("/api/servers/{sid}/connect", response_model=ServerInfo, responses=errors)
+    async def connect(sid: str) -> ServerInfo:
+        entry = store.get(sid)
+        try:
+            info = await sessions.connect(sid, entry.connection())
+        finally:
+            await push_servers()
+        store.touch_connected(sid)
+        await push_servers()
+        return info
+
+    @app.post("/api/servers/{sid}/disconnect", status_code=204, responses=errors)
+    async def disconnect(sid: str) -> None:
+        store.get(sid)
+        await sessions.disconnect(sid)
+        await push_servers()
+
+    async def call(sid: str, fn_name: str, *args: Any, **kwargs: Any) -> Any:
+        store.get(sid)
+        s = sessions.get(sid)
+        return await s.call(getattr(s.adapter, fn_name), *args, **kwargs)
 
     # --- ports ------------------------------------------------------------------------
-    @app.get("/api/ports", response_model=list[PortInfo], responses=errors)
-    async def get_ports() -> list[PortInfo]:
-        return await session.call(a.get_ports)
+    @app.get("/api/servers/{sid}/ports", response_model=list[PortInfo], responses=errors)
+    async def get_ports(sid: str) -> list[PortInfo]:
+        return await call(sid, "get_ports")
 
-    @app.post("/api/ports/acquire", status_code=204, responses=errors)
-    async def acquire(body: AcquireBody) -> None:
-        await session.call(a.acquire, body.ports, force=body.force)
+    @app.post("/api/servers/{sid}/ports/acquire", status_code=204, responses=errors)
+    async def acquire(sid: str, body: AcquireBody) -> None:
+        await call(sid, "acquire", body.ports, force=body.force)
 
-    @app.post("/api/ports/release", status_code=204, responses=errors)
-    async def release(body: PortsBody) -> None:
-        await session.call(a.release, body.ports)
+    @app.post("/api/servers/{sid}/ports/release", status_code=204, responses=errors)
+    async def release(sid: str, body: PortsBody) -> None:
+        await call(sid, "release", body.ports)
 
-    @app.post("/api/ports/reset", status_code=204, responses=errors)
-    async def reset(body: PortsBody) -> None:
-        await session.call(a.reset, body.ports)
+    @app.post("/api/servers/{sid}/ports/reset", status_code=204, responses=errors)
+    async def reset(sid: str, body: PortsBody) -> None:
+        await call(sid, "reset", body.ports)
 
-    @app.post("/api/ports/service-mode", status_code=204, responses=errors)
-    async def service_mode(body: ServiceModeBody) -> None:
-        await session.call(a.set_service_mode, body.ports, body.enabled)
+    @app.post("/api/servers/{sid}/ports/service-mode", status_code=204, responses=errors)
+    async def service_mode(sid: str, body: ServiceModeBody) -> None:
+        await call(sid, "set_service_mode", body.ports, body.enabled)
 
     # --- traffic ----------------------------------------------------------------------
-    @app.post("/api/traffic/profile", status_code=204, responses=errors)
-    async def load_profile(body: ProfileRequest) -> None:
-        await session.call(a.load_profile, body)
+    @app.post("/api/servers/{sid}/traffic/profile", status_code=204, responses=errors)
+    async def load_profile(sid: str, body: ProfileRequest) -> None:
+        await call(sid, "load_profile", body)
 
-    @app.post("/api/traffic/remove-streams", status_code=204, responses=errors)
-    async def remove_streams(body: PortsBody) -> None:
-        await session.call(a.remove_all_streams, body.ports)
+    @app.post("/api/servers/{sid}/traffic/remove-streams", status_code=204, responses=errors)
+    async def remove_streams(sid: str, body: PortsBody) -> None:
+        await call(sid, "remove_all_streams", body.ports)
 
-    @app.post("/api/traffic/start", status_code=204, responses=errors)
-    async def start(body: StartRequest) -> None:
-        await session.call(a.start, body)
+    @app.post("/api/servers/{sid}/traffic/start", status_code=204, responses=errors)
+    async def start(sid: str, body: StartRequest) -> None:
+        await call(sid, "start", body)
 
-    @app.post("/api/traffic/stop", status_code=204, responses=errors)
-    async def stop(body: StopBody) -> None:
+    @app.post("/api/servers/{sid}/traffic/stop", status_code=204, responses=errors)
+    async def stop(sid: str, body: StopBody) -> None:
         """Stop traffic; ``force`` also stops ports owned by others (takeover, #16)."""
-        await session.call(a.stop, body.ports, force=body.force)
+        await call(sid, "stop", body.ports, force=body.force)
 
-    @app.post("/api/traffic/pause", status_code=204, responses=errors)
-    async def pause(body: PortsBody) -> None:
-        await session.call(a.pause, body.ports)
+    @app.post("/api/servers/{sid}/traffic/pause", status_code=204, responses=errors)
+    async def pause(sid: str, body: PortsBody) -> None:
+        await call(sid, "pause", body.ports)
 
-    @app.post("/api/traffic/resume", status_code=204, responses=errors)
-    async def resume(body: PortsBody) -> None:
-        await session.call(a.resume, body.ports)
+    @app.post("/api/servers/{sid}/traffic/resume", status_code=204, responses=errors)
+    async def resume(sid: str, body: PortsBody) -> None:
+        await call(sid, "resume", body.ports)
 
-    @app.post("/api/traffic/update", status_code=204, responses=errors)
-    async def update(body: UpdateBody) -> None:
-        await session.call(a.update, body.ports, body.mult, force=body.force)
+    @app.post("/api/servers/{sid}/traffic/update", status_code=204, responses=errors)
+    async def update(sid: str, body: UpdateBody) -> None:
+        await call(sid, "update", body.ports, body.mult, force=body.force)
 
     # --- telemetry --------------------------------------------------------------------
     @app.get(
-        "/api/stats", response_model=StatsSnapshot, response_model_by_alias=True, responses=errors
+        "/api/servers/{sid}/stats",
+        response_model=StatsSnapshot,
+        response_model_by_alias=True,
+        responses=errors,
     )
-    async def get_stats() -> StatsSnapshot:
-        return await session.call(a.get_stats)
+    async def get_stats(sid: str) -> StatsSnapshot:
+        return await call(sid, "get_stats")
 
-    @app.post("/api/stats/clear", status_code=204, responses=errors)
-    async def clear_stats(body: StatsClearBody) -> None:
-        await session.call(a.clear_stats, body.ports)
+    @app.get("/api/servers/{sid}/stats/pgids", response_model=PgidStats, responses=errors)
+    async def get_pgid_stats(sid: str) -> PgidStats:
+        return await call(sid, "get_pgid_stats")
 
+    @app.post("/api/servers/{sid}/stats/clear", status_code=204, responses=errors)
+    async def clear_stats(sid: str, body: StatsClearBody) -> None:
+        await call(sid, "clear_stats", body.ports)
+
+    # --- shared: profiles and events ----------------------------------------------------
     library = ProfileLibrary(settings.profile_sources)
 
     @app.get("/api/profiles", response_model=ProfileCatalog)
@@ -324,10 +418,6 @@ def create_app(
     async def clear_events() -> None:
         hub.events.clear()
 
-    @app.get("/api/stats/pgids", response_model=PgidStats, responses=errors)
-    async def get_pgid_stats() -> PgidStats:
-        return await session.call(a.get_pgid_stats)
-
     @app.websocket("/api/ws")
     async def ws(websocket: WebSocket) -> None:
         if not _token_ok(websocket.query_params.get("token")):
@@ -342,6 +432,9 @@ def create_app(
                     "data": {"version": __version__, "interval": settings.stats_interval},
                 }
             )
+            await websocket.send_json(
+                {"type": "servers", "data": [s.model_dump(mode="json") for s in server_states()]}
+            )
             while True:
                 await websocket.receive_text()  # keep-alive; client messages are ignored
         except WebSocketDisconnect:
@@ -355,10 +448,13 @@ def create_app(
     return app
 
 
-def _error_event(source: str, message: str, code: str | None = None) -> Event:
+def _error_event(
+    source: str, message: str, code: str | None = None, server: str | None = None
+) -> Event:
     return Event(
         timestamp=time.time(),
         severity=EventSeverity.ERROR,
         source=source,
         message=f"[{code}] {message}" if code else message,
+        server=server,
     )

@@ -51,37 +51,40 @@ def cmd_build(_: argparse.Namespace) -> None:
 
 def cmd_start(a: argparse.Namespace) -> None:
     ensure_amd64_emulation()
-    docker("rm", "-f", CONTAINER, check=False, capture=True)
+    docker("rm", "-f", a.name, check=False, capture=True)
     docker(
-        "run", "-d", "--name", CONTAINER, "--privileged", "--platform", "linux/amd64",
-        "-p", f"{a.bind}:4501:4501", "-p", f"{a.bind}:4500:4500", IMAGE,
+        "run", "-d", "--name", a.name, "--privileged", "--platform", "linux/amd64",
+        "-p", f"{a.bind}:{a.rpc_port}:4501", "-p", f"{a.bind}:{a.async_port}:4500", IMAGE,
         capture=True,
     )  # fmt: skip
     deadline = time.monotonic() + a.timeout
     while time.monotonic() < deadline:
-        logs = docker("logs", CONTAINER, check=False, capture=True)
+        logs = docker("logs", a.name, check=False, capture=True)
         out = (logs.stdout or "") + (logs.stderr or "")
         if any(m in out for m in FAIL_MARKERS):
             sys.exit(f"TRex failed to start:\n{out[-3000:]}")
         running = docker(
-            "inspect", "-f", "{{.State.Running}}", CONTAINER, check=False, capture=True
+            "inspect", "-f", "{{.State.Running}}", a.name, check=False, capture=True
         ).stdout.strip()
         if running != "true":
             sys.exit(f"TRex container exited:\n{out[-3000:]}")
         if any(m in out for m in READY_MARKERS):
             time.sleep(a.settle)  # RPC server comes up right after the publisher
-            print(f"TRex is up on {a.bind}:4501 (RPC) / {a.bind}:4500 (async)")
+            print(
+                f"TRex {a.name} is up on {a.bind}:{a.rpc_port} (RPC) / "
+                f"{a.bind}:{a.async_port} (async)"
+            )
             return
         time.sleep(1)
     sys.exit(f"TRex did not become ready within {a.timeout}s")
 
 
-def cmd_stop(_: argparse.Namespace) -> None:
-    docker("rm", "-f", CONTAINER, check=False)
+def cmd_stop(a: argparse.Namespace) -> None:
+    docker("rm", "-f", a.name, check=False)
 
 
-def cmd_logs(_: argparse.Namespace) -> None:
-    docker("logs", "--tail", "200", CONTAINER, check=False)
+def cmd_logs(a: argparse.Namespace) -> None:
+    docker("logs", "--tail", "200", a.name, check=False)
 
 
 def cmd_export_client(a: argparse.Namespace) -> None:
@@ -106,15 +109,20 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("build").set_defaults(fn=cmd_build)
-    s = sub.add_parser("start")
+    s = sub.add_parser("start", help="start a TRex container (a second one: --name/--rpc-port)")
+    s.add_argument("--name", default=CONTAINER, help="container name (default %(default)s)")
+    s.add_argument("--rpc-port", type=int, default=4501, help="host port for RPC 4501")
+    s.add_argument("--async-port", type=int, default=4500, help="host port for async 4500")
     s.add_argument("--bind", default="127.0.0.1")
     s.add_argument("--timeout", type=float, default=300)
     s.add_argument(
         "--settle", type=float, default=5 if platform.machine() in ("x86_64", "AMD64") else 15
     )
     s.set_defaults(fn=cmd_start)
-    sub.add_parser("stop").set_defaults(fn=cmd_stop)
-    sub.add_parser("logs").set_defaults(fn=cmd_logs)
+    for name, fn in (("stop", cmd_stop), ("logs", cmd_logs)):
+        x = sub.add_parser(name)
+        x.add_argument("--name", default=CONTAINER)
+        x.set_defaults(fn=fn)
     e = sub.add_parser("export-client")
     e.add_argument("dest", nargs="?", default=str(DEFAULT_CLIENT_DIR))
     e.set_defaults(fn=cmd_export_client)

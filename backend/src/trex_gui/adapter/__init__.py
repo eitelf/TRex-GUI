@@ -11,9 +11,11 @@ from .errors import (
     ConnectionFailedError,
     InvalidProfileError,
     InvalidStateError,
+    NameConflictError,
     NotConnectedError,
     PortNotAcquiredError,
     PortOwnedError,
+    ServerNotFoundError,
     TrexGuiError,
 )
 from .fake import FakeTrexAdapter
@@ -38,6 +40,8 @@ __all__ = [
     "ApiTimeoutError",
     "ApiVersionMismatchError",
     "ClientNotFoundError",
+    "NameConflictError",
+    "ServerNotFoundError",
     "ConnectionConfig",
     "ConnectionFailedError",
     "Event",
