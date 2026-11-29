@@ -1,15 +1,21 @@
-"""Locate and import the official TRex Python client, cross-platform (DECISIONS.md D-005, D-010).
+"""Locate and import the official TRex Python client, cross-platform (DECISIONS.md D-005, D-017).
 
 The TRex release ships its client under ``automation/trex_control_plane/interactive`` together
-with vendored dependencies in ``external_libs``. Two of them only work on Linux:
+with vendored dependencies in ``external_libs``. Two of them need help outside Linux:
 
-* ``pyzmq-ctypes`` loads a bundled Linux ``libzmq.so``.
-* ``scapy-2.4.3`` fails to import on Windows.
+* ``pyzmq-ctypes`` loads a bundled Linux ``libzmq.so``, so it is swapped for the pip ``pyzmq``
+  package (wheels for every OS).
+* ``scapy-2.4.3`` is a **Cisco-patched fork** (e.g. ``Packet._offset``/``dump_offsets`` used by
+  TRex's field engine and ``RawPcapReader.read_all`` used by pcap profiles), so it must stay:
+  upstream scapy breaks about half of the TRex example profiles (verified 2026-11-29, D-017).
+  The fork stripped scapy's Windows support (``scapy.arch`` exports nothing there), so on
+  non-Linux hosts the missing OS functions are filled with inert "no local interfaces" stubs.
+  TRex only uses scapy to *build* packets in the client; sending and sniffing happen on the
+  TRex server.
 
-So after TRex's own loader runs, we swap those two for the pip packages ``pyzmq`` and
-``scapy``, which have wheels for Linux, macOS and Windows. We also stop scapy from consulting
-the GUI host's routing table and interfaces when it fills default MAC addresses. TRex overrides
-the source MAC with the port's MAC anyway, and the GUI host's NICs are irrelevant to the server.
+We also stop scapy from consulting the GUI host's routing table and interfaces when it fills
+default MAC/IP fields: TRex fills the source MAC from the port configuration, and the GUI
+host's NICs are irrelevant to the server.
 
 No TRex source file is modified.
 """
@@ -22,12 +28,13 @@ import logging
 import os
 import sys
 import threading
+import time
 from pathlib import Path
 from types import ModuleType
 
 ENV_CLIENT_PATH = "TREX_CLIENT_PATH"
 # vendored external_libs directory prefix -> top-level module provided by a pip package instead
-PIP_OVERRIDES = {"pyzmq-ctypes": "zmq", "scapy-": "scapy"}
+PIP_OVERRIDES = {"pyzmq-ctypes": "zmq"}
 
 _lock = threading.Lock()
 _stl_api: ModuleType | None = None
@@ -67,14 +74,42 @@ def _purge_modules(top_level: str) -> None:
         del sys.modules[name]
 
 
-def _make_scapy_headless() -> None:
-    import scapy.layers.inet6  # noqa: F401  (registers conf.route6)
-    import scapy.route  # noqa: F401  (registers conf.route)
-    from scapy.config import conf
+def _fill_scapy_arch() -> list[str]:
+    """Give TRex's scapy fork the OS functions it lacks outside Linux (see module docstring).
+    Must run before any other scapy module does ``from scapy.arch import ...``."""
+    import scapy.arch as arch
+    import scapy.consts as consts
+    from scapy.data import ARPHDR_ETHER
 
-    conf.route.route = lambda *a, **k: (None, "0.0.0.0", "0.0.0.0")
-    if getattr(conf, "route6", None) is not None:
-        conf.route6.route = lambda *a, **k: (None, "::", "::")
+    if consts.LINUX:
+        return []
+    loopback = getattr(consts, "LOOPBACK_INTERFACE", "lo")
+    stubs = {
+        "get_working_if": lambda: loopback,
+        "get_if_list": lambda: [],
+        "read_routes": lambda: [],
+        "read_routes6": lambda: [],
+        "in6_getifaddr": lambda: [],
+        "get_if_raw_hwaddr": lambda iff: (ARPHDR_ETHER, b"\x00" * 6),
+        "get_if_raw_addr": lambda iff: b"\x00" * 4,
+        "get_last_packet_timestamp": lambda sock: time.time(),
+        "SIOCGIFHWADDR": 0x8927,
+    }
+    added = []
+    for name, value in stubs.items():
+        if not hasattr(arch, name):
+            setattr(arch, name, value)
+            added.append(name)
+    return added
+
+
+def _make_scapy_headless() -> None:
+    import scapy.route
+    import scapy.route6
+
+    # class level: covers conf.route/conf.route6 whenever (and however often) scapy creates them
+    scapy.route.Route.route = lambda self, *a, **k: (None, "0.0.0.0", "0.0.0.0")
+    scapy.route6.Route6.route = lambda self, *a, **k: (None, "::", "::")
     logging.getLogger("scapy.runtime").setLevel(logging.ERROR)
     logging.getLogger("scapy").setLevel(logging.ERROR)
 
@@ -113,7 +148,32 @@ def load_stl_api(client_path: str | os.PathLike[str] | None = None) -> ModuleTyp
         for module in PIP_OVERRIDES.values():
             _purge_modules(module)
         sys.modules.update(saved)
+        # TRex's scapy fork, not a pip scapy that may also be installed (D-017)
+        vendored = next((Path(p) for p in sys.path if Path(p).name.startswith("scapy-")), None)
+        _purge_modules("scapy")
+        scapy = importlib.import_module("scapy")
+        if vendored and vendored not in Path(scapy.__file__).resolve().parents:
+            raise TrexClientNotFoundError(
+                f"expected TRex's scapy from {vendored}, got {scapy.__file__}"
+            )
+        _fill_scapy_arch()
         _make_scapy_headless()
 
         _stl_api = importlib.import_module("trex.stl.api")
         return _stl_api
+
+
+def trex_examples_dir(client_path: str | os.PathLike[str] | None = None) -> Path | None:
+    """The ``stl/`` example profiles of the TRex release that provides the client, if present.
+
+    Release layout: ``<release>/automation/trex_control_plane/interactive`` + ``<release>/stl``.
+    Exported-client layout (scripts/trex_test_server.py): ``<dir>/interactive`` + ``<dir>/stl``.
+    """
+    try:
+        interactive, _ = resolve_client_dirs(client_path)
+    except TrexClientNotFoundError:
+        return None
+    for cand in (interactive.parents[2] / "stl", interactive.parent / "stl"):
+        if cand.is_dir():
+            return cand
+    return None

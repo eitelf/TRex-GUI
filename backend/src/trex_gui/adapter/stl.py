@@ -428,6 +428,12 @@ class STLAdapter(TrexAdapter):
                 raise err from exc
             # profile code itself raised (syntax error, bad tunable, ...)
             raise InvalidProfileError(f"failed to load {request.path}: {exc}") from exc
+        except SystemExit as exc:
+            # profile code called argparse on missing/invalid tunables (or sys.exit):
+            # must never take the bridge down
+            raise InvalidProfileError(
+                f"{request.path}: the profile exited (missing or invalid tunables?): {exc}"
+            ) from exc
 
     @_translated
     def remove_all_streams(self, ports: Sequence[int]) -> None:

@@ -154,3 +154,22 @@ def test_pgid_flow_and_latency_stats(trex: STLAdapter):
     assert {f.pg_id for f in s.flow} == {7, 8}
     assert s.latency[0].pg_id == 8 and s.latency[0].total_max >= s.latency[0].total_min > 0
     trex.stop([0])
+
+
+@pytest.mark.parametrize(
+    "example",
+    ["udp_1pkt_simple.py", "imix.py", "udp_1pkt_range_clients.py", "udp_64B_no_crc.pcap"],
+)
+def test_trex_examples_load_and_transmit(trex: STLAdapter, example: str):
+    """Plain, IMIX, field-engine and pcap examples from the TRex release (#15, D-017)."""
+    from trex_gui.adapter.trex_loader import trex_examples_dir
+
+    examples = trex_examples_dir()
+    if examples is None:
+        pytest.skip("no stl/ examples next to the TRex client")
+    trex.load_profile(ProfileRequest(path=str(examples / example), ports=[0]))
+    assert ports(trex)[0].stream_count >= 1
+    trex.start(StartRequest(ports=[0], mult="100pps"))
+    assert wait_until(lambda: trex.get_stats().ports[0].opackets > 0, timeout=30)
+    trex.stop([0])
+    trex.remove_all_streams([0])

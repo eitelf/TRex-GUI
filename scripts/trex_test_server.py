@@ -85,7 +85,8 @@ def cmd_logs(_: argparse.Namespace) -> None:
 
 
 def cmd_export_client(a: argparse.Namespace) -> None:
-    """Copy the TRex Python client (interactive/ + external_libs/) out of the image."""
+    """Copy the TRex Python client (interactive/, external_libs/) and the example profiles
+    (stl/) out of the image."""
     dest = Path(a.dest).resolve()
     if dest.exists():
         shutil.rmtree(dest)
@@ -95,6 +96,7 @@ def cmd_export_client(a: argparse.Namespace) -> None:
         base = "/opt/trex/"
         docker("cp", f"{cid}:{base}automation/trex_control_plane/interactive", str(dest))
         docker("cp", f"{cid}:{base}external_libs", str(dest))
+        docker("cp", f"{cid}:{base}stl", str(dest))  # example profiles (#15)
     finally:
         docker("rm", cid, check=False, capture=True)
     print(f"TRex client exported to {dest}\nSet TREX_CLIENT_PATH={dest}")

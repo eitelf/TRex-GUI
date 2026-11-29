@@ -129,7 +129,7 @@ Status values: `Accepted` · `Proposed` (awaiting user confirmation) · `Superse
   `low_end: true`, which runs all threads on one core. Verified locally with
   `--cpuset-cpus=0,1`: 8/8 integration tests pass.
 
-## D-010 — Load the official client with pip `pyzmq` + `scapy` (cross-platform client)
+## D-010 — Load the official client with pip `pyzmq` + `scapy` (cross-platform client) — scapy part superseded by D-017
 - **Date:** 2026-11-29 · **Status:** Accepted
 - **Problem (verified on Windows ARM64):** the client's vendored `external_libs` are
   Linux-only. `pyzmq-ctypes` loads a bundled `libzmq.so`, and `scapy-2.4.3` fails to import on
@@ -308,3 +308,39 @@ Status values: `Accepted` · `Proposed` (awaiting user confirmation) · `Superse
   traffic check (TRex example `udp_1pkt_simple.py` sent and received through the GUI API), and
   automatic recovery after `docker desktop restart`. Not verifiable from here: a full Windows
   reboot. It needs Docker Desktop's "Start when you sign in" (currently off on this machine).
+
+## D-017 — Use TRex's own (patched) scapy everywhere; profile library of TRex examples (#15)
+- **Date:** 2026-11-29 · **Status:** Accepted · **Supersedes the scapy part of D-010**
+- **Finding (verified):** loading all 113 TRex v3.08 example profiles with `add_profile`
+  against TRex: with pip scapy 2.8 (D-010) **58 loaded and 55 failed**. The failures were
+  every field-engine profile (`AttributeError: _offset`) and every pcap profile
+  (`RawPcapReader.read_all`). TRex's `external_libs/scapy-2.4.3` is a **Cisco-patched fork**
+  (`Packet._offset`, `dump_offsets()`, `RawPcapReader.read_all`) that the client depends on.
+  The fork stripped scapy's Windows support (`scapy.arch` exports nothing on Windows).
+- **Decision:** keep TRex's scapy on all OSes (the loader asserts it). On non-Linux hosts, fill
+  the missing `scapy.arch` functions with inert "no local interfaces" stubs (`get_working_if`,
+  `read_routes*`, `in6_getifaddr`, `get_if_raw_*`, …). TRex only builds packets in the
+  client; sending and sniffing happen on the server. Keep the headless route stub, now applied
+  to the `Route`/`Route6` classes. Only `pyzmq` is still swapped for the pip package. pip
+  `scapy` is dropped from the `[trex]` extra.
+- **Result:** 111/113 examples compile offline on Windows, and **108/113 load on real TRex**
+  from Windows. The 5 that remain need things this setup lacks or aren't stream profiles:
+  `imix_wlc` (required tunables + WLC plugin), `tpg_tags_conf` (TPG tag config), `tpg_*`
+  (TPG must be enabled on the port), and `..._ieee_1588` (needs NIC support).
+- **Guard:** profiles can call `argparse`/`sys.exit` (e.g. missing required tunables). The
+  adapter turns `SystemExit` into `invalid_profile` so it can never take the bridge down.
+- **Profile library:** the bridge lists `stl/` of the TRex release that provides the client
+  (`TREX_CLIENT_PATH`, found automatically) plus `--profile-dir`/`TREX_GUI_PROFILE_DIRS`
+  folders, at `GET /api/profiles`. Python profiles are analyzed **statically** with `ast`
+  (register() present, docstring/comment description, argparse tunables with default, type,
+  choices and required) and are **never executed to be listed** (D-011). Results are cached
+  per file by mtime and size (115 files: 48 ms cold, 2 ms cached). It's a filesystem listing,
+  not TRex control, so it lives in the service layer, not the adapter.
+- **UI:** a searchable library (source filter, groups by source › folder, native
+  `<select size>` listbox for accessibility) above the path field. Picking a profile fills
+  the path and shows its tunables, with "insert defaults". Typing any path still works.
+- **Getting the client and examples on any OS:** `scripts/fetch_trex_client.py` downloads the
+  release with retries and HTTP range resume (the server is slow and dropped a 270 MB stream
+  once) and extracts `interactive`, `external_libs` and `stl` (about 26 MB). CI job
+  `trex-client` runs it on Ubuntu, macOS and Windows (cached) and compiles every example
+  there.

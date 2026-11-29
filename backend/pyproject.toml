@@ -22,10 +22,10 @@ dependencies = [
 trex-gui = "trex_gui.cli:main"
 
 [project.optional-dependencies]
-# Cross-platform replacements for the Linux-only libs vendored with the TRex client (D-010)
+# pip pyzmq replaces the Linux-only pyzmq-ctypes vendored with the TRex client. scapy is NOT
+# replaced: TRex ships a patched fork that its field engine and pcap profiles need (D-017).
 trex = [
     "pyzmq>=26",
-    "scapy>=2.6",
 ]
 dev = [
     "pytest>=8",

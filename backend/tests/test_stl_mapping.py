@@ -262,3 +262,22 @@ def test_connect_without_client_is_typed_error(monkeypatch, tmp_path):
         STLAdapter().connect(ConnectionConfig())
     with pytest.raises(ClientNotFoundError, match="no TRex client"):
         STLAdapter(client_path=tmp_path).connect(ConnectionConfig())
+
+
+def test_profile_that_exits_is_invalid_profile_not_systemexit(tmp_path):
+    """Profiles may call argparse on missing tunables (sys.exit): never kill the bridge."""
+    from types import SimpleNamespace
+
+    from trex_gui.adapter import InvalidProfileError, ProfileRequest
+    from trex_gui.adapter.stl import STLAdapter
+
+    prof = tmp_path / "p.py"
+    prof.write_text("def register():\n    pass\n", encoding="utf-8")
+
+    def add_profile(*a, **k):
+        raise SystemExit(2)
+
+    a = STLAdapter()
+    a._client = SimpleNamespace(is_connected=lambda: True, add_profile=add_profile)
+    with pytest.raises(InvalidProfileError, match="exited"):
+        a.load_profile(ProfileRequest(path=str(prof), ports=[0]))
