@@ -273,3 +273,38 @@ Status values: `Accepted` · `Proposed` (awaiting user confirmation) · `Superse
   then checks the service user, the capabilities (only CAP_NET_BIND_SERVICE), HTTP on 80,
   HTTPS on 443, the 308 redirect, and the self-signed and custom certificates. This stops the
   README from drifting.
+
+## D-016 — Permanent local demo container "TRex-Demo" (#14)
+- **Date:** 2026-11-29 · **Status:** Accepted (user asked for a permanent local Docker named TRex-Demo)
+- **Decision:** one container, `TRex-Demo`, runs **both** the TRex v3.08 server (same setup as
+  D-009: software mode, memif loopback 0↔1, low_end) and the GUI, preconfigured with
+  `TREX_CLIENT_PATH=/opt/trex`. The GUI's default connection (127.0.0.1:4501) reaches TRex in
+  the same container. It's built from `docker/trex-server` plus a GUI venv, with the UI built
+  natively in a Node stage. Managed with `docker/demo/compose.yaml` (project `trex-demo`) and
+  `scripts/trex_demo.py`.
+- **Permanent:** `restart: unless-stopped`. If TRex or the GUI exits, the entrypoint stops the
+  container so Docker restarts both together. On ARM64 hosts a tiny `TRex-Demo-binfmt`
+  container (`restart: always`, tonistiigi/binfmt pinned by digest, qemu 10.2.3) re-registers
+  x86_64 emulation at every Docker start; that registration is lost on each Docker restart.
+  Requires Docker Desktop to start with the OS (Settings → General → "Start Docker Desktop
+  when you sign in").
+- **Exposure:** GUI ports default to **127.0.0.1** on the host (a personal laptop moves
+  between networks, and there's no login, D-015). Set `TREX_DEMO_BIND=0.0.0.0` in
+  `docker/demo/.env` for demos to others. TRex RPC 4501/4500 are published on 127.0.0.1 only,
+  so local tools/tests can use the demo TRex (`TREX_SERVER=127.0.0.1`). They conflict with the
+  test-server container, so run one at a time.
+- **Profiles:** TRex examples at `/opt/trex/stl/`, GUI test profiles at
+  `/opt/trex-gui/profiles/`, your own via the bind-mounted `docker/demo/profiles` → `/profiles`
+  (git-ignored). The self-signed certificate persists in the `trex-demo-data` volume.
+- **Rejected:** two containers (TRex + GUI) linked over a network (more moving parts for a
+  personal demo; the user asked for one Docker); running the GUI natively on Windows as a
+  service (not "a docker"; the native GUI is still available for development).
+- **Update 2026-11-29 (verified):** Docker Desktop 29.9 on Windows ARM64 now registers its own
+  `qemu-x86_64` handler. Once it came up **without** the P (preserve-argv0) flag (`OCF`) and
+  broke Ubuntu x86_64 images: `bash` ran as `locale-check` and TRex-Demo restart-looped with no
+  logs. After a later Docker restart it came up with `POCF` and worked. The keeper
+  (`docker/demo/binfmt/keep-binfmt.sh`) therefore checks every 60 s, removes x86_64 handlers
+  that lack `P`, and registers tonistiigi's handler only if none is left. Verified: build, a
+  traffic check (TRex example `udp_1pkt_simple.py` sent and received through the GUI API), and
+  automatic recovery after `docker desktop restart`. Not verifiable from here: a full Windows
+  reboot. It needs Docker Desktop's "Start when you sign in" (currently off on this machine).

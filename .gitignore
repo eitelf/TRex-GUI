@@ -28,3 +28,8 @@ Thumbs.db
 # Playwright
 test-results/
 playwright-report/
+
+# TRex-Demo personal settings and profiles (D-016)
+docker/demo/.env
+docker/demo/profiles/*
+!docker/demo/profiles/README.md

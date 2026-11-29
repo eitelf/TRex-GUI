@@ -128,6 +128,35 @@ trex-gui --tls-cert /path/fullchain.pem --tls-key /path/privkey.pem
 Ports 80/443 need no special rights on Windows and macOS. On Linux, use the systemd service
 below, or pick unprivileged ports for a quick try: `trex-gui --port 8080`.
 
+## Local demo container (TRex-Demo)
+
+A permanent all-in-one container for testing and demos on your own machine. It runs TRex
+v3.08 (ports 0 and 1 looped to each other) **and** the GUI, already set up to use that TRex.
+It restarts on its own after a crash, a Docker restart or a reboot (D-016).
+
+```sh
+python scripts/trex_demo.py up       # first run builds the images (~10 min), then starts
+python scripts/trex_demo.py status   # health and URLs
+python scripts/trex_demo.py logs
+python scripts/trex_demo.py down     # stop and remove (settings and certificate are kept)
+```
+
+Open **http://127.0.0.1/** and click **Connect** (the defaults already point at the demo
+TRex). Example profiles are under `/opt/trex/stl/` (e.g. `/opt/trex/stl/udp_1pkt_simple.py`).
+Your own profiles go into `docker/demo/profiles/` and appear as `/profiles/<file>`.
+
+- **Settings:** copy `docker/demo/.env.example` to `docker/demo/.env`, then run `up` again.
+  The settings are the bind address (default `127.0.0.1` = this machine only; `0.0.0.0` to
+  show it on your network, with no login), the ports, HTTPS with a self-signed certificate,
+  and the profile folder.
+- **Starts with the computer:** in Docker Desktop, enable *Settings → General → Start Docker
+  Desktop when you sign in*. On ARM64 machines the `TRex-Demo-binfmt` helper container
+  restores x86_64 emulation after every Docker start.
+- **Local tools and tests** can use the demo's TRex at `127.0.0.1:4501`
+  (`TREX_SERVER=127.0.0.1`). It uses the same ports as the test server
+  (`scripts/trex_test_server.py`), so run only one of them at a time.
+- **After pulling new code:** `python scripts/trex_demo.py rebuild`.
+
 ## Install and run on Linux
 
 Tested on Ubuntu 24.04. Other systemd distributions (Debian 12, RHEL/Rocky 9, …) work the

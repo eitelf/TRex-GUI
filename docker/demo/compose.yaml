@@ -1,0 +1,40 @@
+# TRex-Demo: permanent local TRex v3.08 + GUI for testing/demos (issue #14, D-016).
+# Use scripts/trex_demo.py (up/down/status/logs) or docker compose directly from here.
+# Settings: copy .env.example to .env next to this file.
+name: trex-demo
+
+services:
+  binfmt:
+    build: ./binfmt
+    image: trex-gui/binfmt-keeper:qemu-10.2.3
+    container_name: TRex-Demo-binfmt
+    privileged: true
+    restart: always
+
+  trex-demo:
+    build:
+      context: ../..
+      dockerfile: docker/demo/Dockerfile
+    image: trex-gui/trex-demo:latest
+    platform: linux/amd64
+    container_name: TRex-Demo
+    hostname: trex-demo
+    privileged: true # TRex/DPDK checks and configures the system at start
+    restart: unless-stopped
+    environment:
+      TREX_GUI_HTTPS: ${TREX_DEMO_HTTPS:-0}
+      TREX_GUI_TLS_SAN: ${TREX_DEMO_TLS_SAN:-}
+    ports:
+      - "${TREX_DEMO_BIND:-127.0.0.1}:${TREX_DEMO_HTTP_PORT:-80}:80"
+      - "${TREX_DEMO_BIND:-127.0.0.1}:${TREX_DEMO_HTTPS_PORT:-443}:443"
+      - "127.0.0.1:${TREX_DEMO_RPC_PORT:-4501}:4501"
+      - "127.0.0.1:${TREX_DEMO_ASYNC_PORT:-4500}:4500"
+    volumes:
+      - ${TREX_DEMO_PROFILES:-./profiles}:/profiles
+      - trex-demo-data:/var/lib/trex-gui
+    depends_on:
+      - binfmt
+
+volumes:
+  trex-demo-data:
+    name: trex-demo-data
