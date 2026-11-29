@@ -344,3 +344,8 @@ Status values: `Accepted` · `Proposed` (awaiting user confirmation) · `Superse
   once) and extracts `interactive`, `external_libs` and `stl` (about 26 MB). CI job
   `trex-client` runs it on Ubuntu, macOS and Windows (cached) and compiles every example
   there.
+- **Update 2026-11-29 (CI):** the Ubuntu runner's system Python is now **3.14**. Python 3.13
+  removed `cgi`, which TRex's scapy fork imports (only `cgi.escape`, for an IPython prompt).
+  The loader registers a minimal `cgi` shim when it's missing. All examples then compile on
+  3.14 (checked in a `python:3.14` container). The `trex-client` CI job now runs on Python
+  3.10 and 3.14 on all three OSes.

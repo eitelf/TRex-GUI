@@ -74,6 +74,21 @@ def _purge_modules(top_level: str) -> None:
         del sys.modules[name]
 
 
+def _shim_removed_stdlib() -> list[str]:
+    """Python 3.13 removed ``cgi``; TRex's scapy fork still imports it (scapy/themes.py, only
+    for ``cgi.escape`` in an IPython prompt). Provide a minimal stand-in when it is missing."""
+    added = []
+    if "cgi" not in sys.modules and importlib.util.find_spec("cgi") is None:
+        import html
+        import types
+
+        cgi = types.ModuleType("cgi", "trex-gui shim for TRex's scapy fork (removed in 3.13)")
+        cgi.escape = lambda s, quote=False: html.escape(s, quote=quote)  # type: ignore[attr-defined]
+        sys.modules["cgi"] = cgi
+        added.append("cgi")
+    return added
+
+
 def _fill_scapy_arch() -> list[str]:
     """Give TRex's scapy fork the OS functions it lacks outside Linux (see module docstring).
     Must run before any other scapy module does ``from scapy.arch import ...``."""
@@ -151,6 +166,7 @@ def load_stl_api(client_path: str | os.PathLike[str] | None = None) -> ModuleTyp
         # TRex's scapy fork, not a pip scapy that may also be installed (D-017)
         vendored = next((Path(p) for p in sys.path if Path(p).name.startswith("scapy-")), None)
         _purge_modules("scapy")
+        _shim_removed_stdlib()
         scapy = importlib.import_module("scapy")
         if vendored and vendored not in Path(scapy.__file__).resolve().parents:
             raise TrexClientNotFoundError(

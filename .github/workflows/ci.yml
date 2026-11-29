@@ -102,18 +102,19 @@ jobs:
         run: python scripts/trex_test_server.py logs
 
   trex-client:
-    name: TRex client + all example profiles (${{ matrix.os }})
+    name: TRex client + all example profiles (${{ matrix.os }}, py${{ matrix.python }})
     runs-on: ${{ matrix.os }}
     needs: backend
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ["3.10", "3.14"] # oldest supported and newest (stdlib removals, e.g. cgi)
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python }}
       - uses: actions/cache@v6
         with:
           path: trex-release
