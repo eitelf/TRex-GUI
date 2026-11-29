@@ -2,13 +2,29 @@
 // Keep in sync: backend tests/test_frontend_contract.py checks these field names against
 // the OpenAPI schema.
 
-export interface ConnectionConfig {
+/** What the user defines for a saved server (server database, #18). */
+export interface ServerEntryIn {
+  name: string;
   host: string;
   sync_port: number;
   async_port: number;
   username: string;
   sync_timeout: number | null;
-  async_timeout: number | null;
+}
+
+/** A saved server plus its live connection state (GET /api/servers). */
+export interface ServerState {
+  name: string;
+  host: string;
+  sync_port: number;
+  async_port: number;
+  username: string;
+  sync_timeout: number | null;
+  id: string;
+  created_at: number;
+  last_connected_at: number | null;
+  connected: boolean;
+  info: ServerInfo | null;
 }
 
 export interface ServerInfo {
@@ -19,13 +35,6 @@ export interface ServerInfo {
   port_count: number;
   core_type: string | null;
   dp_core_count: number | null;
-}
-
-export interface SessionState {
-  connected: boolean;
-  server: ServerInfo | null;
-  config: ConnectionConfig | null;
-  bridge_version: string;
 }
 
 export type PortState = "idle" | "streams" | "transmitting" | "paused" | "unknown";
@@ -89,11 +98,14 @@ export interface TrexEvent {
   source: string;
   message: string;
   seq: number;
+  server: string | null; // server database id; null = bridge-wide
 }
 
 export type ErrorCode =
   | "not_connected"
   | "connection_failed"
+  | "server_not_found"
+  | "name_conflict"
   | "client_not_found"
   | "timeout"
   | "api_version_mismatch"
@@ -108,10 +120,11 @@ export type ErrorCode =
 
 export type LiveMessage =
   | { type: "hello"; data: { version: string; interval: number } }
-  | { type: "stats"; data: StatsSnapshot }
-  | { type: "ports"; data: PortInfo[] }
+  | { type: "servers"; data: ServerState[] }
+  | { type: "stats"; server: string; data: StatsSnapshot }
+  | { type: "ports"; server: string; data: PortInfo[] }
   | { type: "events"; data: TrexEvent[] }
-  | { type: "pgids"; data: PgidStats };
+  | { type: "pgids"; server: string; data: PgidStats };
 
 export interface FlowStats {
   pg_id: number;

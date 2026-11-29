@@ -24,6 +24,17 @@ const SOURCE_LABEL: Record<string, string> = {
 interface Props {
   events: TrexEvent[];
   onClear: () => void;
+  /** server id -> name, for the Server column (#18) */
+  serverNames?: Record<string, string>;
+  /** servers shown on the pages; events of other servers are hidden unless "All servers" */
+  shownServers?: string[];
+}
+
+/** Bridge-wide events (server null) are always shown. */
+export function inView(e: TrexEvent, shown: string[] | undefined, all: boolean): boolean {
+  // nothing shown (no server connected): show everything, e.g. failed connection attempts
+  if (all || !shown || shown.length === 0) return true;
+  return e.server === null || e.server === undefined || shown.includes(e.server);
 }
 
 export function filterEvents(events: TrexEvent[], show: Set<Severity>, text: string) {
@@ -35,9 +46,15 @@ export function filterEvents(events: TrexEvent[], show: Set<Severity>, text: str
   );
 }
 
-export function EventLog({ events, onClear }: Props) {
+export function EventLog({ events: allEvents, onClear, serverNames = {}, shownServers }: Props) {
   const [show, setShow] = useState<Set<Severity>>(new Set(["error", "warning", "info"]));
   const [text, setText] = useState("");
+  const [allServers, setAllServers] = useState(false);
+  const events = useMemo(
+    () => allEvents.filter((e) => inView(e, shownServers, allServers)),
+    [allEvents, shownServers, allServers],
+  );
+  const hidden = allEvents.length - events.length;
 
   const counts = useMemo(() => {
     const c: Record<Severity, number> = { error: 0, warning: 0, info: 0 };
@@ -80,7 +97,17 @@ export function EventLog({ events, onClear }: Props) {
             value={text}
             onChange={(e) => setText(e.target.value)}
           />
-          <button type="button" onClick={onClear} disabled={events.length === 0}>
+          {shownServers && (
+            <label className="inline">
+              <input
+                type="checkbox"
+                checked={allServers}
+                onChange={(e) => setAllServers(e.target.checked)}
+              />
+              All servers{hidden > 0 && !allServers ? ` (+${hidden})` : ""}
+            </label>
+          )}
+          <button type="button" onClick={onClear} disabled={allEvents.length === 0}>
             Clear
           </button>
         </div>
@@ -91,6 +118,7 @@ export function EventLog({ events, onClear }: Props) {
             <tr>
               <th>Time</th>
               <th>Severity</th>
+              <th>Server</th>
               <th>Source</th>
               <th>Message</th>
             </tr>
@@ -106,6 +134,7 @@ export function EventLog({ events, onClear }: Props) {
                       <span aria-hidden="true">{sev.icon}</span> {sev.label}
                     </span>
                   </td>
+                  <td>{e.server ? (serverNames[e.server] ?? e.server) : "—"}</td>
                   <td>{SOURCE_LABEL[e.source] ?? e.source}</td>
                   <td className="msg">{e.message}</td>
                 </tr>
@@ -113,7 +142,7 @@ export function EventLog({ events, onClear }: Props) {
             })}
             {rows.length === 0 && (
               <tr>
-                <td colSpan={4} className="muted">
+                <td colSpan={5} className="muted">
                   {events.length ? "No events match the filter." : "No events yet."}
                 </td>
               </tr>

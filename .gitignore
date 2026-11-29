@@ -34,3 +34,4 @@ docker/demo/.env
 docker/demo/profiles/*
 !docker/demo/profiles/README.md
 trex-release/
+frontend/e2e-data/

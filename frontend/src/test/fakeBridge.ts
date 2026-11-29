@@ -7,17 +7,21 @@ import type {
   PortStats,
   ProfileCatalog,
   ServerInfo,
+  ServerState,
   StatsSnapshot,
   TrexEvent,
 } from "../api/types";
 
 export interface Call {
   method: string;
+  /** path with any "/servers/{id}" prefix removed, e.g. "/traffic/stop" */
   path: string;
+  /** server id from the path (#18), if any */
+  server: string | null;
   body: unknown;
 }
 
-type Handler = (body: unknown) => { status?: number; json?: unknown } | void;
+type Handler = (body: unknown, server: string | null) => { status?: number; json?: unknown } | void;
 
 export const SERVER: ServerInfo = {
   host: "10.0.0.5",
@@ -28,6 +32,25 @@ export const SERVER: ServerInfo = {
   core_type: "unknown",
   dp_core_count: 1,
 };
+
+export const SRV = "srv1";
+
+export function serverState(over: Partial<ServerState> = {}): ServerState {
+  return {
+    id: SRV,
+    name: "Lab A",
+    host: "10.0.0.5",
+    sync_port: 4501,
+    async_port: 4500,
+    username: "me",
+    sync_timeout: null,
+    created_at: 1_700_000_000,
+    last_connected_at: null,
+    connected: false,
+    info: null,
+    ...over,
+  };
+}
 
 export function port(id: number, over: Partial<PortInfo> = {}): PortInfo {
   return {
@@ -47,6 +70,8 @@ export function port(id: number, over: Partial<PortInfo> = {}): PortInfo {
   };
 }
 
+const PER_SERVER = new Set(["stats", "ports", "pgids"]);
+
 export class FakeWebSocket {
   static instances: FakeWebSocket[] = [];
   onopen: (() => void) | null = null;
@@ -56,41 +81,65 @@ export class FakeWebSocket {
     FakeWebSocket.instances.push(this);
     queueMicrotask(() => this.onopen?.());
   }
-  push(msg: unknown) {
-    this.onmessage?.({ data: JSON.stringify(msg) });
+  /** Per-server messages default to the first server ("srv1") unless they name one. */
+  push(msg: { type: string; server?: string; [k: string]: unknown }) {
+    const m = PER_SERVER.has(msg.type) && !msg.server ? { ...msg, server: SRV } : msg;
+    this.onmessage?.({ data: JSON.stringify(m) });
   }
   close() {
     this.onclose?.();
   }
 }
 
-export function installFakeBridge(opts: { connected?: boolean; ports?: PortInfo[] } = {}) {
+export function installFakeBridge(
+  opts: { connected?: boolean; ports?: PortInfo[]; servers?: ServerState[] } = {},
+) {
   const state = {
-    connected: opts.connected ?? false,
+    servers:
+      opts.servers ??
+      [
+        opts.connected
+          ? serverState({ connected: true, info: SERVER, last_connected_at: 1_700_000_100 })
+          : serverState(),
+      ],
     ports: opts.ports ?? [port(0), port(1)],
+    /** ports per server id; servers not listed here use `ports` */
+    portsBy: {} as Record<string, PortInfo[]>,
     events: [] as TrexEvent[],
     catalog: CATALOG as ProfileCatalog,
   };
   const calls: Call[] = [];
   const handlers = new Map<string, Handler>();
+  const find = (id: string | null) => state.servers.find((x) => x.id === id);
+  let nextId = 1;
 
   const defaults: Record<string, Handler> = {
-    "GET /session": () => ({
-      json: {
-        connected: state.connected,
-        server: state.connected ? SERVER : null,
-        config: state.connected ? { host: SERVER.host, sync_port: 4501, username: "me" } : null,
-        bridge_version: "0.1.0",
-      },
-    }),
-    "POST /session/connect": () => {
-      state.connected = true;
+    "GET /servers": () => ({ json: state.servers }),
+    "POST /servers": (body) => {
+      const e = body as ServerState;
+      const created = serverState({ ...e, id: `new${nextId++}`, connected: false, info: null });
+      state.servers = [...state.servers, created];
+      return { status: 201, json: created };
+    },
+    "PUT /servers/:id": (body, id) => {
+      state.servers = state.servers.map((x) => (x.id === id ? { ...x, ...(body as object) } : x));
+      return { json: find(id) };
+    },
+    "DELETE /servers/:id": (_b, id) => {
+      state.servers = state.servers.filter((x) => x.id !== id);
+    },
+    "POST /connect": (_b, id) => {
+      state.servers = state.servers.map((x) =>
+        x.id === id ? { ...x, connected: true, info: SERVER, last_connected_at: Date.now() / 1000 } : x,
+      );
       return { json: SERVER };
     },
-    "POST /session/disconnect": () => {
-      state.connected = false;
+    "POST /disconnect": (_b, id) => {
+      state.servers = state.servers.map((x) =>
+        x.id === id ? { ...x, connected: false, info: null } : x,
+      );
     },
-    "GET /ports": () => ({ json: state.ports }),
+    "GET /ports": (_b, id) => ({ json: (id && state.portsBy[id]) ?? state.ports }),
     "GET /events": () => ({ json: state.events }),
     "GET /profiles": () => ({ json: state.catalog }),
     "POST /events/clear": () => {
@@ -100,12 +149,18 @@ export function installFakeBridge(opts: { connected?: boolean; ports?: PortInfo[
 
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
-    const path = url.replace(/^\/api/, "");
+    let path = url.replace(/^\/api/, "");
+    let server: string | null = null;
+    const m = path.match(/^\/servers\/([^/]+)(\/.*)?$/);
+    if (m) {
+      server = decodeURIComponent(m[1]);
+      path = m[2] ?? "/servers/:id";
+    }
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
-    calls.push({ method, path, body });
+    calls.push({ method, path, server, body });
     const key = `${method} ${path}`;
     const h = handlers.get(key) ?? defaults[key];
-    const r = (h ? h(body) : undefined) ?? {}; // a handler may throw to simulate a network error
+    const r = (h ? h(body, server) : undefined) ?? {}; // a handler may throw = network error
     const status = r.status ?? (r.json === undefined ? 204 : 200);
     return new Response(status === 204 ? null : JSON.stringify(r.json), {
       status,
@@ -120,10 +175,12 @@ export function installFakeBridge(opts: { connected?: boolean; ports?: PortInfo[
   return {
     state,
     calls,
-    /** Override a route, e.g. on("POST /session/connect", () => ({status: 502, json: {...}})) */
+    /** Override a route by method + server-relative path, e.g. on("POST /connect", ...) */
     on: (key: string, h: Handler) => handlers.set(key, h),
-    callsTo: (method: string, path: string) =>
-      calls.filter((c) => c.method === method && c.path === path),
+    callsTo: (method: string, path: string, server?: string) =>
+      calls.filter(
+        (c) => c.method === method && c.path === path && (server === undefined || c.server === server),
+      ),
     ws: () => FakeWebSocket.instances.at(-1),
   };
 }
@@ -189,6 +246,7 @@ export function event(seq: number, over: Partial<TrexEvent> = {}): TrexEvent {
     source: "server",
     message: `event ${seq}`,
     seq,
+    server: null,
     ...over,
   };
 }

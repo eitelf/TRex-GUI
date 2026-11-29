@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { ApiError } from "../api/client";
 import { EMPTY_LIVE, reduceLive, wsUrl, type LiveState } from "../api/live";
-import { port } from "../test/fakeBridge";
+import { port, serverState } from "../test/fakeBridge";
 import { explainError } from "./errors";
 import { formatRate, formatSpeed } from "./format";
 import { allowed } from "./portRules";
@@ -71,9 +71,17 @@ describe("live", () => {
   });
   it("reduces messages and caps the event history", () => {
     let s: LiveState = { ...EMPTY_LIVE, online: true };
-    s = reduceLive(s, { type: "ports", data: [port(3)] });
-    expect(s.ports?.[0].port_id).toBe(3);
-    const ev = { timestamp: 1, severity: "info" as const, source: "server", message: "m" };
+    s = reduceLive(s, { type: "ports", server: "a", data: [port(3)] });
+    s = reduceLive(s, { type: "ports", server: "b", data: [port(4)] });
+    expect(s.byServer.a.ports?.[0].port_id).toBe(3);
+    expect(s.byServer.b.ports?.[0].port_id).toBe(4);
+    // a server list without "b" connected forgets b's live data
+    s = reduceLive(s, {
+      type: "servers",
+      data: [{ ...serverState({ id: "a", connected: true }) }, serverState({ id: "b" })],
+    });
+    expect(Object.keys(s.byServer)).toEqual(["a"]);
+    const ev = { timestamp: 1, severity: "info" as const, source: "server", message: "m", seq: 1, server: null };
     s = reduceLive(s, { type: "events", data: Array(600).fill(ev) });
     expect(s.events).toHaveLength(500);
   });

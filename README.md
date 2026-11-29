@@ -115,7 +115,8 @@ options (each also settable as an environment variable, see `trex-gui --help`):
 | `--https-port` | `TREX_GUI_HTTPS_PORT` | `443` | HTTPS port |
 | `--tls-cert`, `--tls-key` | `TREX_GUI_TLS_CERT`, `TREX_GUI_TLS_KEY` | self-signed | custom PEM certificate (chain) and key; implies `--https` |
 | `--tls-san` | `TREX_GUI_TLS_SAN` | host names | extra names/IPs for the self-signed certificate |
-| `--data-dir` | `TREX_GUI_DATA_DIR` | per OS | where the self-signed certificate is stored |
+| `--data-dir` | `TREX_GUI_DATA_DIR` | per OS | server database (`servers.json`) and the self-signed certificate |
+| `--seed-server` | `TREX_GUI_SEED_SERVERS` | — | `NAME=HOST[:RPC[:ASYNC]]` added when the server database is empty |
 | `--client-path` | `TREX_CLIENT_PATH` | — | TRex release directory (Python client) |
 | `--profile-dir` | `TREX_GUI_PROFILE_DIRS` | — | extra profile folders for the profile library (repeatable; env: `:`/`;`-separated) |
 | `--demo` | `TREX_GUI_DEMO=1` | off | simulated TRex |
@@ -129,7 +130,14 @@ reused. It covers localhost, 127.0.0.1, ::1 and the host name; add more names wi
 trex-gui --tls-cert /path/fullchain.pem --tls-key /path/privkey.pem
 ```
 
-**Pages:** the UI has four pages: **Server** (connect, server info), **Traffic** (ports,
+**Servers and the central dashboard:** the **Server** page keeps a database of TRex servers.
+Each has a name you choose, an address, ports, a user and when it was last connected. You can
+add, edit and delete entries (deleting asks first), and connect several servers at the same
+time. The list is stored by the GUI server (`servers.json` in the data directory), so everyone
+using this GUI sees the same servers. Every page shows **one server** by default; pick which
+one in the header. Tick **Multiple servers** to show several side by side (D-019).
+
+**Pages:** the UI has four pages: **Server** (server database, connect, server info), **Traffic** (ports,
 profile library, start/stop), **Telemetry** (rates, charts, per-port and pg_id statistics) and
 **Logs** (events and errors). Bookmark them as `http://<host>/#/traffic` etc.
 
@@ -162,8 +170,8 @@ python scripts/trex_demo.py logs
 python scripts/trex_demo.py down     # stop and remove (settings and certificate are kept)
 ```
 
-Open **http://127.0.0.1/** and click **Connect** (the defaults already point at the demo
-TRex). Example profiles are under `/opt/trex/stl/` (e.g. `/opt/trex/stl/udp_1pkt_simple.py`).
+Open **http://127.0.0.1/**. The Server page already lists **TRex-Demo (this container)**;
+click **Connect**. Example profiles are under `/opt/trex/stl/` (e.g. `/opt/trex/stl/udp_1pkt_simple.py`).
 Your own profiles go into `docker/demo/profiles/` and appear as `/profiles/<file>`.
 
 - **Settings:** copy `docker/demo/.env.example` to `docker/demo/.env`, then run `up` again.

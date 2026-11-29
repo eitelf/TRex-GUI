@@ -27,10 +27,23 @@ ok "only CAP_NET_BIND_SERVICE (CapEff=$capeff)"
 wait_http http://127.0.0.1/api/health || fail "no HTTP on port 80"
 curl -fsS http://127.0.0.1/ | grep -q "<title>TRex GUI</title>" || fail "UI not served on port 80"
 ok "UI and API on http://:80"
-code=$(curl -s -o /tmp/connect.json -w '%{http_code}' -H 'Content-Type: application/json' \
-  -d '{"host":"127.0.0.1","sync_port":4599}' http://127.0.0.1/api/session/connect)
+api() { curl -sS -H 'Content-Type: application/json' "$@"; }
+json_id() { python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])'; }
+# server database (#18): a server on a closed port must fail with connection_failed
+sid=$(api -d '{"name":"verify: closed port","host":"127.0.0.1","sync_port":4599}' http://127.0.0.1/api/servers | json_id)   || fail "cannot add a server to the database"
+code=$(curl -s -o /tmp/connect.json -w '%{http_code}' -X POST "http://127.0.0.1/api/servers/$sid/connect")
 grep -q '"connection_failed"' /tmp/connect.json || fail "TRex client not usable ($code): $(cat /tmp/connect.json)"
 ok "TRex client loads (connect to a closed port -> connection_failed)"
+[ "$(stat -c '%U' /var/lib/trex-gui/servers.json)" = "trex-gui" ] || fail "server database not persisted"
+ok "server database persisted in /var/lib/trex-gui/servers.json"
+curl -fsS -X DELETE "http://127.0.0.1/api/servers/$sid" || fail "cannot delete a server"
+if [ -n "${TREX_HOST:-}" ]; then
+  sid=$(api -d "{\"name\":\"verify: $TREX_HOST\",\"host\":\"$TREX_HOST\",\"sync_timeout\":10}" http://127.0.0.1/api/servers | json_id)
+  curl -fsS -X POST "http://127.0.0.1/api/servers/$sid/connect" | grep -q '"version":"v3' || fail "connect to $TREX_HOST"
+  curl -fsS -X POST "http://127.0.0.1/api/servers/$sid/disconnect"
+  curl -fsS -X DELETE "http://127.0.0.1/api/servers/$sid"
+  ok "connected to TRex at $TREX_HOST"
+fi
 curl -fsS http://127.0.0.1/api/profiles | grep -q '"name":"udp_1pkt_simple.py"' || fail "TRex examples missing from the profile library"
 ok "profile library lists the TRex examples"
 if [ -n "${TREX_HOST:-}" ]; then

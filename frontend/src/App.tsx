@@ -1,30 +1,26 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { ApiError, api } from "./api/client";
-import { useLive } from "./api/live";
-import type {
-  ConnectionConfig,
-  ErrorCode,
-  PortInfo,
-  ProfileRequest,
-  ServerInfo,
-  TrexEvent,
-} from "./api/types";
-import { ConnectionPanel } from "./components/ConnectionPanel";
+import { EMPTY_SERVER_LIVE, useLive } from "./api/live";
+import type { ErrorCode, PortInfo, ProfileRequest, ServerState, TrexEvent } from "./api/types";
 import { ErrorBanner } from "./components/ErrorBanner";
-import { EventLog } from "./components/EventLog";
+import { EventLog, inView } from "./components/EventLog";
 import { PortsPanel } from "./components/PortsPanel";
+import { ServerDatabase } from "./components/ServerDatabase";
 import {
   planStop,
+  planStopAll,
   StopAllButton,
   StopTakeoverDialog,
-  type StopPlan,
+  type StopTarget,
 } from "./components/StopControl";
 import { TelemetryPanel } from "./components/TelemetryPanel";
 import { TrafficPanel } from "./components/TrafficPanel";
+import { ViewSelector } from "./components/ViewSelector";
 import { explainError, type Explained } from "./lib/errors";
 import { mergeEvents } from "./lib/events";
 import { hrefFor, PAGES, useRoute } from "./lib/router";
+import { loadView, resolveView, saveView, type ViewPrefs } from "./lib/view";
 import { applyTheme, loadThemeChoice, saveThemeChoice, type ThemeChoice } from "./theme";
 
 const UI_ONLY_CODES = new Set<ErrorCode>(["network_error", "validation_error", "unauthorized"]);
@@ -35,25 +31,102 @@ const THEMES: { value: ThemeChoice; label: string }[] = [
   { value: "dark", label: "Dark" },
 ];
 
+function ServerSection({
+  server,
+  multi,
+  children,
+}: {
+  server: ServerState;
+  multi: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <section className={`server-section${multi ? " multi" : ""}`} aria-label={`Server ${server.name}`}>
+      <h2 className="server-title">
+        {server.name}
+        <span className="muted">
+          {server.host}:{server.sync_port} · {server.info?.version}
+        </span>
+      </h2>
+      {children}
+    </section>
+  );
+}
+
 export default function App() {
   const [theme, setTheme] = useState<ThemeChoice>(loadThemeChoice);
-  const [server, setServer] = useState<ServerInfo | null>(null);
-  const [config, setConfig] = useState<ConnectionConfig | null>(null);
-  const [rest, setRest] = useState<{ ports: PortInfo[]; at: number }>({ ports: [], at: 0 });
-  const [selected, setSelected] = useState<Set<number>>(new Set());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Explained | null>(null);
-  const connected = server !== null;
-  const live = useLive(connected);
+  const live = useLive();
 
   useEffect(() => {
     applyTheme(theme);
     saveThemeChoice(theme);
   }, [theme]);
 
-  // Whichever port list is newer wins: REST (after a command) or the live WebSocket push
-  // (issue #6: "state updates live").
-  const ports = live.ports && live.portsAt >= rest.at ? live.ports : rest.ports;
+  // --- server database (#18): REST snapshot or live push, whichever is newer ----------------
+  const [restServers, setRestServers] = useState<{ list: ServerState[]; at: number }>({
+    list: [],
+    at: 0,
+  });
+  const servers = live.servers && live.serversAt >= restServers.at ? live.servers : restServers.list;
+  const refreshServers = useCallback(() => {
+    api
+      .servers()
+      .then((list) => setRestServers({ list, at: Date.now() }))
+      .catch(() => undefined);
+  }, []);
+  const connected = useMemo(() => servers.filter((s) => s.connected), [servers]);
+  const serverNames = useMemo(
+    () => Object.fromEntries(servers.map((s) => [s.id, s.name])),
+    [servers],
+  );
+
+  // --- which servers the pages show: one by default, several on request (#18) -------------
+  const [viewPrefs, setViewPrefs] = useState<ViewPrefs>(loadView);
+  const updateView = useCallback((p: ViewPrefs) => {
+    setViewPrefs(p);
+    saveView(p);
+  }, []);
+  const shownIds = resolveView(
+    viewPrefs,
+    connected.map((s) => s.id),
+  );
+  const shown = shownIds.map((id) => connected.find((s) => s.id === id)!);
+  const multi = viewPrefs.multi && shown.length > 1;
+
+  // --- ports per server: REST (after commands) or live push, whichever is newer -----------
+  const [restPorts, setRestPorts] = useState<Record<string, { ports: PortInfo[]; at: number }>>(
+    {},
+  );
+  const portsOf = useCallback(
+    (id: string): PortInfo[] => {
+      const l = live.byServer[id];
+      const r = restPorts[id];
+      if (l?.ports && l.portsAt >= (r?.at ?? 0)) return l.ports;
+      return r?.ports ?? [];
+    },
+    [live.byServer, restPorts],
+  );
+  const refreshPorts = useCallback(async (id: string) => {
+    const list = await api.server(id).ports();
+    setRestPorts((r) => ({ ...r, [id]: { ports: list, at: Date.now() } }));
+  }, []);
+  const shownKey = shownIds.join(",");
+  useEffect(() => {
+    for (const id of shownKey.split(",").filter(Boolean)) {
+      api
+        .server(id)
+        .ports()
+        .then((list) => setRestPorts((r) => ({ ...r, [id]: { ports: list, at: Date.now() } })))
+        .catch(() => undefined);
+    }
+  }, [shownKey]);
+
+  // port selection per server (default: all ports)
+  const [selection, setSelection] = useState<Record<string, Set<number>>>({});
+  const selectedOf = (id: string) =>
+    selection[id] ?? new Set(portsOf(id).map((p) => p.port_id));
 
   // --- event log (#10) -----------------------------------------------------------------
   const [eventHistory, setEventHistory] = useState<TrexEvent[]>([]);
@@ -81,6 +154,7 @@ export default function App() {
       source: "ui",
       message,
       seq: localSeq.current,
+      server: null,
     };
     setLocalEvents((l) => [...l, ev]);
   }, []);
@@ -90,38 +164,18 @@ export default function App() {
     api.clearEvents().catch(() => undefined);
   }, [clearedSeq, events]);
 
-  const refreshPorts = useCallback(async () => {
-    const list = await api.ports();
-    setRest({ ports: list, at: Date.now() });
-    return list;
-  }, []);
-
-  const onConnected = useCallback(
-    (s: ServerInfo, c: ConnectionConfig | null) => {
-      setServer(s);
-      setConfig(c);
-      loadEventHistory();
-      refreshPorts()
-        .then((list) => setSelected(new Set(list.map((p) => p.port_id))))
-        .catch((e) => setError(explainError(e)));
-    },
-    [refreshPorts, loadEventHistory],
-  );
-
-  // Restore an existing bridge session (e.g. after a page reload).
+  // initial load: server list and event history (the WebSocket keeps them current)
   useEffect(() => {
     api
-      .session()
-      .then((s) => {
-        if (s.connected && s.server) onConnected(s.server, s.config);
-        else loadEventHistory();
-      })
+      .servers()
+      .then((list) => setRestServers({ list, at: Date.now() }))
       .catch(() => undefined);
-  }, [onConnected, loadEventHistory]);
+    loadEventHistory();
+  }, [loadEventHistory]);
 
-  /** Run a command, then refresh ports. Returns true on success. */
+  /** Run a command, then refresh the ports of the given servers. Returns true on success. */
   const run = useCallback(
-    async (fn: () => Promise<unknown>): Promise<boolean> => {
+    async (serverIds: string[], fn: () => Promise<unknown>): Promise<boolean> => {
       setBusy(true);
       setError(null);
       try {
@@ -132,32 +186,29 @@ export default function App() {
         logLocal(e);
         return false;
       } finally {
-        await refreshPorts().catch(() => undefined);
+        await Promise.all(serverIds.map((id) => refreshPorts(id).catch(() => undefined)));
         setBusy(false);
       }
     },
     [refreshPorts, logLocal],
   );
 
-  const onDisconnected = () => {
-    setServer(null);
-    setConfig(null);
-    setRest({ ports: [], at: Date.now() });
-    setSelected(new Set());
+  // --- stop running traffic on the servers shown, whoever started it (#16, #18) ----------
+  const [stopConfirm, setStopConfirm] = useState<StopTarget[] | null>(null);
+  const doStop = (targets: StopTarget[], force: boolean) =>
+    run(
+      targets.map((t) => t.server.id),
+      () =>
+        Promise.all(
+          targets.map((t) => api.server(t.server.id).stop(t.ports, force && t.foreign.length > 0)),
+        ),
+    );
+  const requestStop = (targets: StopTarget[]) => {
+    if (targets.length === 0) return;
+    if (targets.some((t) => t.foreign.length > 0)) setStopConfirm(targets);
+    else void doStop(targets, false);
   };
-
-  const selectedPorts = ports.filter((p) => selected.has(p.port_id));
-
-  // --- stop any running traffic, whoever started it (#16) --------------------------------
-  const [stopConfirm, setStopConfirm] = useState<StopPlan | null>(null);
-  const requestStop = useCallback(
-    (plan: StopPlan | null) => {
-      if (!plan) return;
-      if (plan.foreign.length > 0) setStopConfirm(plan);
-      else void run(() => api.stop(plan.ports));
-    },
-    [run],
-  );
+  const stopTargets = planStopAll(shown.map((s) => ({ server: s, ports: portsOf(s.id) })));
 
   // --- pages (#17) ------------------------------------------------------------------------
   const page = useRoute();
@@ -172,12 +223,15 @@ export default function App() {
     }
     mainRef.current?.focus(); // announce the new page to keyboard/screen-reader users
   }, [page]);
-  const errorCount = events.filter((e) => e.severity === "error").length;
+  const errorCount = events.filter(
+    (e) => e.severity === "error" && inView(e, shownIds, false),
+  ).length;
 
   const needsConnection = (
     <section className="card" aria-label="Not connected">
       <p>
-        Not connected to a TRex server. <a href={hrefFor("server")}>Connect on the Server page</a>.
+        No TRex server connected.{" "}
+        <a href={hrefFor("server")}>Connect one on the Server page</a>.
       </p>
     </section>
   );
@@ -204,13 +258,15 @@ export default function App() {
             </a>
           ))}
         </nav>
-        <span className={`pill ${connected ? (live.online ? "ok" : "warn") : ""}`}>
-          {connected
-            ? `${server.host} · ${server.version}${live.online ? "" : " · live updates offline"}`
-            : "Not connected"}
-        </span>
-        {connected && (
-          <StopAllButton ports={ports} busy={busy} onStop={(plan) => requestStop(plan)} />
+        <ViewSelector
+          connected={connected}
+          prefs={viewPrefs}
+          shown={shownIds}
+          onChange={updateView}
+        />
+        {!live.online && <span className="pill warn">live updates offline</span>}
+        {connected.length > 0 && (
+          <StopAllButton targets={stopTargets} busy={busy} onStop={requestStop} />
         )}
         <label className="theme-picker">
           Theme
@@ -230,68 +286,100 @@ export default function App() {
       <main className="content" ref={mainRef} tabIndex={-1} aria-label={`${page} page`}>
         {error && <ErrorBanner error={error} onClose={() => setError(null)} />}
         {page === "server" && (
-          <ConnectionPanel
-            server={server}
-            config={config}
-            onConnected={onConnected}
-            onDisconnected={onDisconnected}
+          <ServerDatabase
+            servers={servers}
+            shown={shownIds}
+            onChanged={refreshServers}
+            onConnected={(s) => {
+              // a newly connected server becomes the one shown (single view)
+              if (!viewPrefs.multi) updateView({ ...viewPrefs, primary: s.id });
+              else updateView({ ...viewPrefs, shown: [...new Set([...shownIds, s.id])] });
+              loadEventHistory();
+            }}
             onFailed={(e) => {
               logLocal(e);
               loadEventHistory(); // the bridge recorded the failed attempt
             }}
           />
         )}
-        {page === "server" && connected && (
+        {page === "server" && connected.length > 0 && (
           <p className="muted">
             Next: acquire ports and start traffic on the{" "}
             <a href={hrefFor("traffic")}>Traffic page</a>.
           </p>
         )}
-        {page === "traffic" && !connected && needsConnection}
-        {page === "traffic" && connected && (
-          <>
-            <PortsPanel
-              ports={ports}
-              selected={selected}
-              onSelect={setSelected}
-              busy={busy}
-              onAcquire={(ids, force) => run(() => api.acquire(ids, force))}
-              onRelease={(ids) => run(() => api.release(ids))}
-              onServiceMode={(ids, on) => run(() => api.serviceMode(ids, on))}
-            />
-            <TrafficPanel
-              selectedPorts={selectedPorts}
-              busy={busy}
-              onLoadProfile={(req: ProfileRequest) => run(() => api.loadProfile(req))}
-              onRemoveStreams={(ids) => run(() => api.removeStreams(ids))}
-              onStart={(req) => run(() => api.start(req))}
-              onStop={(ids) => requestStop(planStop(ports.filter((p) => ids.includes(p.port_id))))}
-              onPause={(ids) => run(() => api.pause(ids))}
-              onResume={(ids) => run(() => api.resume(ids))}
-              onUpdate={(ids, mult) => run(() => api.update(ids, mult))}
-            />
-          </>
+        {page !== "server" && page !== "logs" && shown.length === 0 && needsConnection}
+        {page === "traffic" &&
+          shown.map((s) => {
+            const ports = portsOf(s.id);
+            const sel = selectedOf(s.id);
+            const srv = api.server(s.id);
+            const ids = [s.id];
+            return (
+              <ServerSection key={s.id} server={s} multi={multi}>
+                <PortsPanel
+                  ports={ports}
+                  selected={sel}
+                  onSelect={(next) => setSelection((m) => ({ ...m, [s.id]: next }))}
+                  busy={busy}
+                  onAcquire={(p, force) => run(ids, () => srv.acquire(p, force))}
+                  onRelease={(p) => run(ids, () => srv.release(p))}
+                  onServiceMode={(p, on) => run(ids, () => srv.serviceMode(p, on))}
+                />
+                <TrafficPanel
+                  selectedPorts={ports.filter((p) => sel.has(p.port_id))}
+                  busy={busy}
+                  onLoadProfile={(req: ProfileRequest) => run(ids, () => srv.loadProfile(req))}
+                  onRemoveStreams={(p) => run(ids, () => srv.removeStreams(p))}
+                  onStart={(req) => run(ids, () => srv.start(req))}
+                  onStop={(p) => {
+                    const t = planStop(s, ports.filter((x) => p.includes(x.port_id)));
+                    if (t) requestStop([t]);
+                  }}
+                  onPause={(p) => run(ids, () => srv.pause(p))}
+                  onResume={(p) => run(ids, () => srv.resume(p))}
+                  onUpdate={(p, mult) => run(ids, () => srv.update(p, mult))}
+                />
+              </ServerSection>
+            );
+          })}
+        {page === "telemetry" && shown.length > 0 && (
+          <div className={multi ? "multi-grid" : undefined}>
+            {shown.map((s) => {
+              const l = live.byServer[s.id] ?? EMPTY_SERVER_LIVE;
+              return (
+                <Fragment key={s.id}>
+                  <ServerSection server={s} multi={multi}>
+                    <TelemetryPanel
+                      stats={l.stats}
+                      history={l.history}
+                      pgids={l.pgids}
+                      busy={busy}
+                      onClearStats={() => run([s.id], () => api.server(s.id).clearStats())}
+                    />
+                  </ServerSection>
+                </Fragment>
+              );
+            })}
+          </div>
         )}
-        {page === "telemetry" && !connected && needsConnection}
-        {page === "telemetry" && connected && (
-          <TelemetryPanel
-            stats={live.stats}
-            history={live.history}
-            pgids={live.pgids}
-            busy={busy}
-            onClearStats={() => run(() => api.clearStats())}
+        {page === "logs" && (
+          <EventLog
+            events={events}
+            onClear={clearEvents}
+            serverNames={serverNames}
+            shownServers={shownIds}
           />
         )}
-        {page === "logs" && <EventLog events={events} onClear={clearEvents} />}
       </main>
       {stopConfirm && (
         <StopTakeoverDialog
-          plan={stopConfirm}
+          targets={stopConfirm}
           onCancel={() => setStopConfirm(null)}
           onConfirm={() => {
-            const ids = stopConfirm.ports;
+            const t = stopConfirm;
             setStopConfirm(null);
-            void run(() => api.stop(ids, true));
+            void doStop(t, true);
           }}
         />
       )}

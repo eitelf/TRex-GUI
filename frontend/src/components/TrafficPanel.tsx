@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 
 import type { PortInfo, ProfileRequest, StartRequest } from "../api/types";
 import { allowed, reason, type Action } from "../lib/portRules";
@@ -39,6 +39,7 @@ interface Props {
 export function TrafficPanel(props: Props) {
   const { selectedPorts: sel, busy } = props;
   const ids = sel.map((p) => p.port_id);
+  const listId = useId(); // unique when several servers are shown (#18)
   const [recent, setRecent] = useState<string[]>(loadRecent);
   const [path, setPath] = useState(recent[0] ?? "");
   const [tunables, setTunables] = useState("");
@@ -98,13 +99,13 @@ export function TrafficPanel(props: Props) {
           <label className="span-2">
             Profile file (from the library above, or any path)
             <input
-              list="recent-profiles"
+              list={listId}
               value={path}
               onChange={(e) => setPath(e.target.value)}
               placeholder="/opt/trex/stl/udp_1pkt_simple.py"
               spellCheck={false}
             />
-            <datalist id="recent-profiles">
+            <datalist id={listId}>
               {recent.map((r) => (
                 <option key={r} value={r} />
               ))}

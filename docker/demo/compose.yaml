@@ -26,6 +26,8 @@ services:
       TREX_GUI_TLS_SAN: ${TREX_DEMO_TLS_SAN:-}
       # profile library (#15): TRex examples (/opt/trex/stl) are found automatically
       TREX_GUI_PROFILE_DIRS: /profiles:/opt/trex-gui/profiles
+      # server database (#18): the TRex in this container, added when the database is empty
+      TREX_GUI_SEED_SERVERS: ${TREX_DEMO_SEED_SERVERS:-TRex-Demo (this container)=127.0.0.1}
     ports:
       - "${TREX_DEMO_BIND:-127.0.0.1}:${TREX_DEMO_HTTP_PORT:-80}:80"
       - "${TREX_DEMO_BIND:-127.0.0.1}:${TREX_DEMO_HTTPS_PORT:-443}:443"

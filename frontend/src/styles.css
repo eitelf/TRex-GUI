@@ -776,3 +776,90 @@ a {
     margin-left: 0;
   }
 }
+
+/* --- multi-server dashboard (#18) ---------------------------------------------------- */
+.view-selector {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.chip-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 13px;
+}
+
+.server-section {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.server-section.multi {
+  border-left: 3px solid var(--accent);
+  padding-left: 12px;
+}
+
+.server-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 16px;
+}
+
+.server-title .muted {
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.multi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(520px, 1fr));
+  gap: 16px;
+}
+
+@media (max-width: 600px) {
+  .multi-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.status-ok {
+  color: var(--ok);
+}
+
+.small {
+  font-size: 12px;
+}
+
+.server-form {
+  background: var(--surface-2);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* absolutely positioned helpers (.sr-only) must stay inside the scrolling table area,
+   otherwise they widen the whole page on small screens */
+.table-wrap {
+  position: relative;
+}

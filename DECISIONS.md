@@ -158,7 +158,7 @@ Status values: `Accepted` · `Proposed` (awaiting user confirmation) · `Superse
   local user. It never accepts uploaded code from remote clients unless D-007's token-protected
   remote mode is enabled and the user opts in. This is noted in the UI and the docs.
 
-## D-012 — Bridge API conventions
+## D-012 — Bridge API conventions — "one session per bridge" superseded by D-019
 - **Date:** 2026-11-29 · **Status:** Accepted
 - **One session per bridge process** (a single local user). Every adapter call runs on that
   session's single worker thread (`ThreadPoolExecutor(max_workers=1)`), and async handlers
@@ -372,3 +372,41 @@ Status values: `Accepted` · `Proposed` (awaiting user confirmation) · `Superse
   and the Logs tab shows the error count. Pages that need a connection link to Server.
   Rejected: react-router (a dependency for 4 static routes); path-based routes (they'd need
   SPA rewrites in the bridge and any proxy).
+
+## D-019 — Server database and central dashboard for several TRex servers (#18)
+- **Date:** 2026-11-29 · **Status:** Accepted · **Supersedes D-012's "one session per bridge"**
+- **User decisions:** the server list is stored **on the GUI server** (shared by everyone using
+  this GUI), and the header Stop acts on the **servers shown**.
+- **Server database:** `servers.json` in the data directory (`--data-dir`, systemd
+  `/var/lib/trex-gui`, per-user data dir otherwise; demo mode uses `servers-demo.json`). Entries
+  have a unique human **name** (case-insensitive), address and ports, user, timeout,
+  `created_at` and **`last_connected_at`**. Writes are atomic (temp file + `os.replace`). A
+  corrupt file is moved aside (`servers.broken-<ts>.json`) instead of crashing. JSON over
+  SQLite: tens of entries, human-readable, no dependency. `--seed-server` /
+  `TREX_GUI_SEED_SERVERS` fill an empty database (TRex-Demo adds its own TRex).
+- **Concurrency:** a `SessionManager` holds one `Session` (adapter + its own worker thread) per
+  connected server, so a slow or stuck TRex can't block the others. The poller polls all
+  servers concurrently. Verified with two TRex v3.08 servers at the same time (integration
+  test with `TREX_SERVER2`, and e2e).
+- **API:** `GET/POST /api/servers`, `PUT/DELETE /api/servers/{id}`, `POST …/{id}/connect`
+  (sets last connected) and `…/disconnect`, and every TRex operation under
+  `/api/servers/{id}/…`. The old `/api/session*`, `/api/ports`, … routes are **removed** (the
+  UI and tests moved with them). WebSocket `stats`/`ports`/`pgids` messages carry `server`,
+  and a `servers` message is pushed on every database or connection change so all browsers
+  stay in sync. Events carry `server` (null = bridge-wide). New error codes:
+  `server_not_found` (404) and `name_conflict` (409). Deleting a connected entry disconnects
+  it first, which stops this GUI's traffic and releases its ports, like Disconnect.
+- **UI:** the Server page manages the database (table with last connected and status;
+  add/edit forms; delete with confirmation; connect/disconnect with the distinct errors from
+  #5) and shows details of the servers shown. Every page shows **one server by default**: the
+  header "Server shown" select lists connected servers, and a newly connected server becomes
+  the shown one. **"Multiple servers"** picks several, shown as stacked sections on Traffic
+  and side by side on Telemetry; at least one stays selected. This view preference is
+  per-browser (localStorage). Logs show a Server column and only the servers shown, plus
+  bridge-wide events; "All servers" lifts that filter. With nothing connected, all events show
+  (e.g. failed connection attempts). The header Stop covers running ports on the servers
+  shown, and the takeover dialog names server and port.
+- **Accepted risk (D-015):** no login, so anyone who can reach the GUI can add, edit or delete
+  entries and connect to any listed TRex.
+- **Rejected:** a per-browser server list (not central); one bridge per TRex (no shared
+  dashboard); a shared worker thread for all servers (one slow server would stall the rest).

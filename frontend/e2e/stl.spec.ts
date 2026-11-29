@@ -22,14 +22,57 @@ const state = (page: Page, id: number) => page.getByTestId(`state-${id}`);
 const youTags = (page: Page) =>
   page.getByRole("table", { name: "Port list" }).getByText("you", { exact: true });
 
-/** Open the app disconnected (an earlier failed test may have left the bridge connected). */
+const MAIN = "E2E TRex";
+const row = (page: Page, name: string) => page.getByTestId(`server-${name}`);
+
+/** Open the Server page with every server disconnected (earlier tests may leave some). */
 async function openFresh(page: Page) {
   await page.goto("/#/server");
-  const connect = page.getByRole("button", { name: "Connect" });
-  const disconnect = page.getByRole("button", { name: "Disconnect" });
-  await expect(connect.or(disconnect)).toBeVisible();
-  if (await disconnect.isVisible()) await disconnect.click();
-  await expect(connect).toBeVisible();
+  await expect(page.getByRole("region", { name: "Server database" })).toBeVisible();
+  const disconnect = page
+    .getByRole("table", { name: "Saved servers" })
+    .getByRole("button", { name: "Disconnect" });
+  while ((await disconnect.count()) > 0) {
+    await disconnect.first().click();
+    await page.waitForTimeout(200);
+  }
+  await expect(page.getByText("No server connected")).toBeVisible();
+}
+
+/** Make sure a server entry exists in the database (#18); add it through the form if not. */
+async function ensureServer(
+  page: Page,
+  name: string,
+  o: { host: string; rpc?: number; async?: number; user?: string },
+) {
+  if ((await row(page, name).count()) > 0) return;
+  await page.getByRole("button", { name: "Add server" }).click();
+  const form = page.getByRole("form", { name: "Save server" });
+  await form.getByLabel("Name", { exact: true }).fill(name);
+  await form.getByLabel("Host").fill(o.host);
+  await form.getByLabel("RPC port").fill(String(o.rpc ?? 4501));
+  await form.getByLabel("Async port").fill(String(o.async ?? 4500));
+  await form.getByLabel("Username").fill(o.user ?? "e2e");
+  await form.getByLabel("Timeout (s)").fill("10"); // slack for TRex under emulation
+  await form.getByRole("button", { name: "Save server" }).click();
+  await expect(row(page, name)).toBeVisible();
+}
+
+/** Connect a saved server from the Server page and wait for its details. */
+async function connectServer(
+  page: Page,
+  name: string,
+  o: { host: string; rpc?: number; async?: number; user?: string },
+) {
+  await ensureServer(page, name, o);
+  await row(page, name).getByRole("button", { name: "Connect" }).click();
+  await expect(page.getByTestId(`server-version-${name}`)).toHaveText(/^v3\./);
+}
+
+async function disconnectServer(page: Page, name: string) {
+  await openPage(page, "Server");
+  await row(page, name).getByRole("button", { name: "Disconnect" }).click();
+  await expect(row(page, name).getByRole("button", { name: "Connect" })).toBeVisible();
 }
 
 /** Switch pages through the main navigation (#17). */
@@ -40,10 +83,10 @@ async function openPage(page: Page, name: "Server" | "Traffic" | "Telemetry" | "
 
 test("refused connection shows a distinct error (#5)", async ({ page }) => {
   await openFresh(page);
-  await page.getByLabel("Host").fill(HOST!);
-  await page.getByLabel("RPC port").fill("4999");
-  await page.getByRole("button", { name: "Connect" }).click();
+  await ensureServer(page, "E2E refused", { host: HOST!, rpc: 4999 });
+  await row(page, "E2E refused").getByRole("button", { name: "Connect" }).click();
   await expect(page.getByRole("alert")).toContainText("Connection refused or host unreachable");
+  await expect(page.getByRole("alert")).toContainText("E2E refused:");
   // the bridge records the failed attempt in the event log (#10)
   await openPage(page, "Logs");
   const log = page.getByRole("table", { name: "Events" });
@@ -54,11 +97,7 @@ test("refused connection shows a distinct error (#5)", async ({ page }) => {
 
 test("connect, acquire, load, transmit, control and release (#5 #6 #7)", async ({ page }) => {
   await openFresh(page);
-  await page.getByLabel("Host").fill(HOST!);
-  await page.getByLabel("Username").fill("e2e");
-  await page.getByLabel("Timeout (s)").fill("10"); // slack for TRex under emulation
-  await page.getByRole("button", { name: "Connect" }).click();
-  await expect(page.getByTestId("server-version")).toHaveText(/^v3\./);
+  await connectServer(page, MAIN, { host: HOST! });
   await openPage(page, "Traffic");
 
   // ports view: force-acquire both ports (a previous run may have left an owner)
@@ -101,9 +140,7 @@ test("connect, acquire, load, transmit, control and release (#5 #6 #7)", async (
 
   await page.emulateMedia({ colorScheme: "dark" }); // theme follows the OS (#5)
   await shot(page, "released-dark");
-  await openPage(page, "Server");
-  await page.getByRole("button", { name: "Disconnect" }).click();
-  await expect(page.getByRole("button", { name: "Connect" })).toBeVisible();
+  await disconnectServer(page, MAIN);
 });
 
 const PGID_PROFILE = path.resolve(
@@ -113,11 +150,7 @@ const PGID_PROFILE = path.resolve(
 
 test("live telemetry, pg_id latency and event log (#9 #10)", async ({ page }) => {
   await openFresh(page);
-  await page.getByLabel("Host").fill(HOST!);
-  await page.getByLabel("Username").fill("e2e");
-  await page.getByLabel("Timeout (s)").fill("10");
-  await page.getByRole("button", { name: "Connect" }).click();
-  await expect(page.getByTestId("server-version")).toHaveText(/^v3\./);
+  await connectServer(page, MAIN, { host: HOST! });
   await openPage(page, "Traffic");
 
   await page.getByRole("button", { name: "Force acquire…" }).click();
@@ -176,17 +209,12 @@ test("live telemetry, pg_id latency and event log (#9 #10)", async ({ page }) =>
   await page.getByRole("button", { name: "Remove all streams" }).click();
   await page.getByLabel("Select all ports").check();
   await page.getByRole("button", { name: "Release" }).click();
-  await openPage(page, "Server");
-  await page.getByRole("button", { name: "Disconnect" }).click();
+  await disconnectServer(page, MAIN);
 });
 
 test("profile library: pick and run TRex example profiles (#15)", async ({ page }) => {
   await openFresh(page);
-  await page.getByLabel("Host").fill(HOST!);
-  await page.getByLabel("Username").fill("e2e");
-  await page.getByLabel("Timeout (s)").fill("10");
-  await page.getByRole("button", { name: "Connect" }).click();
-  await expect(page.getByTestId("server-version")).toHaveText(/^v3\./);
+  await connectServer(page, MAIN, { host: HOST! });
   await openPage(page, "Traffic");
   await page.getByRole("button", { name: "Force acquire…" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Force acquire" }).click();
@@ -219,8 +247,7 @@ test("profile library: pick and run TRex example profiles (#15)", async ({ page 
   await page.getByRole("button", { name: "Remove all streams" }).click();
   await page.getByLabel("Select all ports").check();
   await page.getByRole("button", { name: "Release" }).click();
-  await openPage(page, "Server");
-  await page.getByRole("button", { name: "Disconnect" }).click();
+  await disconnectServer(page, MAIN);
 });
 
 test("Stop works on traffic started elsewhere, on every page (#16)", async ({ page }) => {
@@ -233,11 +260,7 @@ test("Stop works on traffic started elsewhere, on every page (#16)", async ({ pa
   expect(out).toContain("started foreign traffic");
 
   await openFresh(page);
-  await page.getByLabel("Host").fill(HOST!);
-  await page.getByLabel("Username").fill("e2e");
-  await page.getByLabel("Timeout (s)").fill("10");
-  await page.getByRole("button", { name: "Connect" }).click();
-  await expect(page.getByTestId("server-version")).toHaveText(/^v3\./);
+  await connectServer(page, MAIN, { host: HOST! });
 
   const stopAll = page.getByRole("button", { name: /^■ Stop traffic/ });
   for (const name of ["Telemetry", "Logs", "Server"] as const) {
@@ -257,8 +280,7 @@ test("Stop works on traffic started elsewhere, on every page (#16)", async ({ pa
   await expect(stopAll).toBeDisabled();
   await expect(page.getByRole("table", { name: "Port list" })).not.toContainText("e2e-console");
 
-  await openPage(page, "Server");
-  await page.getByRole("button", { name: "Disconnect" }).click();
+  await disconnectServer(page, MAIN);
 });
 
 test("pages fit a phone-width screen (#17)", async ({ page }) => {
@@ -272,4 +294,86 @@ test("pages fit a phone-width screen (#17)", async ({ page }) => {
     expect(overflow, `horizontal overflow on ${hash}`).toBeLessThanOrEqual(0);
   }
   await shot(page, "phone-logs");
+});
+
+const SECOND = process.env.E2E_TREX2; // "host:rpc:async" of a second TRex server
+
+test("central dashboard: two TRex servers, one view by default, several on request (#18)", async ({
+  page,
+}) => {
+  test.skip(!SECOND, "E2E_TREX2 (second TRex server) not set");
+  const [host2, rpc2, async2] = SECOND!.split(":");
+  const B = "E2E TRex 2";
+  await openFresh(page);
+  await connectServer(page, MAIN, { host: HOST! });
+  await connectServer(page, B, { host: host2, rpc: Number(rpc2), async: Number(async2) });
+  await expect(row(page, MAIN)).toContainText("Connected · v3.08");
+  await expect(row(page, B)).toContainText("Connected · v3.08");
+  await expect(row(page, B)).toContainText(/just now|min ago/); // last connected
+
+  // one server shown by default: the one connected last
+  const shownSelect = page.getByLabel("Server shown");
+  await expect(shownSelect).toHaveValue(/.+/);
+  await expect(shownSelect.locator("option:checked")).toHaveText(/^E2E TRex 2/);
+  await openPage(page, "Traffic");
+  await expect(page.getByRole("region", { name: `Server ${B}`, exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: `Server ${MAIN}`, exact: true })).toHaveCount(0);
+
+  // several servers on request
+  await page.getByLabel("Multiple servers").check();
+  await page.getByLabel(`Show ${MAIN}`, { exact: true }).check();
+  await page.getByLabel(`Show ${B}`, { exact: true }).check();
+  const a = page.getByRole("region", { name: `Server ${MAIN}`, exact: true });
+  const b = page.getByRole("region", { name: `Server ${B}`, exact: true });
+  await expect(a).toBeVisible();
+  await expect(b).toBeVisible();
+
+  // traffic on B only, through B's own panels
+  await b.getByRole("button", { name: "Force acquire…" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Force acquire" }).click();
+  await expect(b.getByRole("table", { name: "Port list" }).getByText("you", { exact: true })).toHaveCount(2);
+  await b.getByRole("button", { name: "Remove all streams" }).click();
+  await b.getByLabel("Select port 1").uncheck();
+  await b.getByLabel(/Profile file/).fill(PROFILE);
+  await b.getByRole("button", { name: "Load profile" }).click();
+  await expect(b.getByTestId("streams-0")).toHaveText("1");
+  await b.getByLabel("Multiplier").fill("100pps");
+  await b.getByRole("button", { name: "Start", exact: true }).click();
+  await expect(b.getByTestId("state-0")).toHaveText("Transmitting");
+  await expect(a.getByTestId("state-0")).not.toHaveText("Transmitting");
+
+  // telemetry side by side
+  await openPage(page, "Telemetry");
+  const ta = page.getByRole("region", { name: `Server ${MAIN}`, exact: true });
+  const tb = page.getByRole("region", { name: `Server ${B}`, exact: true });
+  await expect(tb.getByRole("img", { name: /^Packet rate/ })).toHaveAccessibleName(/TX [1-9][\d.]* (k?)pps/);
+  await expect(ta.getByRole("img", { name: /^Packet rate/ })).toHaveAccessibleName(/TX 0 pps/);
+  await shot(page, "dashboard-two-servers");
+
+  // survives a reload (server database + connections on the bridge, view in the browser)
+  await page.reload();
+  await expect(page.getByRole("region", { name: `Server ${B}`, exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: `Server ${MAIN}`, exact: true })).toBeVisible();
+
+  // header Stop: running traffic on the servers shown
+  const stopAll = page.getByRole("button", { name: /^■ Stop traffic/ });
+  await expect(stopAll).toHaveText(/Stop traffic \(1 port\)/);
+  await stopAll.click();
+  await expect(stopAll).toBeDisabled();
+  await openPage(page, "Traffic");
+  await expect(page.getByRole("region", { name: `Server ${B}`, exact: true }).getByTestId("state-0")).toHaveText(
+    "Streams loaded",
+  );
+  await page.getByRole("region", { name: `Server ${B}`, exact: true }).getByRole("button", { name: "Remove all streams" }).click();
+
+  // delete an entry (with confirmation)
+  await openPage(page, "Server");
+  await ensureServer(page, "E2E refused", { host: HOST!, rpc: 4999 });
+  await page.getByRole("button", { name: "Delete E2E refused" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+  await expect(row(page, "E2E refused")).toHaveCount(0);
+
+  await page.getByLabel("Multiple servers").uncheck();
+  await disconnectServer(page, B);
+  await disconnectServer(page, MAIN);
 });

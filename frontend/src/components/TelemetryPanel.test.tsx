@@ -11,7 +11,7 @@ async function renderLive() {
   render(<App />);
   await screen.findByRole("region", { name: "Telemetry" });
   await waitFor(() => expect(bridge.ws()).toBeDefined());
-  const push = (msg: unknown) => act(() => bridge.ws()!.push(msg));
+  const push = (msg: { type: string; [k: string]: unknown }) => act(() => bridge.ws()!.push(msg));
   return { bridge, push };
 }
 

@@ -1,13 +1,14 @@
 // Thin typed client for the local bridge API. The UI never talks to TRex directly (D-002).
+// Since #18 every TRex call is scoped to a saved server: /api/servers/{id}/...
 import type {
-  ConnectionConfig,
   ErrorCode,
-  ProfileCatalog,
   PgidStats,
   PortInfo,
+  ProfileCatalog,
   ProfileRequest,
+  ServerEntryIn,
   ServerInfo,
-  SessionState,
+  ServerState,
   StartRequest,
   StatsSnapshot,
   TrexEvent,
@@ -25,7 +26,9 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
+type Method = "GET" | "POST" | "PUT" | "DELETE";
+
+async function request<T>(method: Method, path: string, body?: unknown): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`/api${path}`, {
@@ -41,7 +44,15 @@ async function request<T>(method: "GET" | "POST", path: string, body?: unknown):
   if (!res.ok) {
     const d = (data ?? {}) as { code?: ErrorCode; message?: string; detail?: unknown };
     if (res.status === 422 && d.detail !== undefined) {
-      throw new ApiError("validation_error", "Invalid input", res.status);
+      const first = Array.isArray(d.detail)
+        ? (d.detail[0] as { loc?: unknown[]; msg?: string })
+        : null;
+      const where = first?.loc ? String(first.loc[first.loc.length - 1]) : "";
+      throw new ApiError(
+        "validation_error",
+        first?.msg ? `${where ? `${where}: ` : ""}${first.msg}` : "Invalid input",
+        res.status,
+      );
     }
     throw new ApiError(d.code ?? "trex_error", d.message ?? res.statusText, res.status);
   }
@@ -50,33 +61,46 @@ async function request<T>(method: "GET" | "POST", path: string, body?: unknown):
 
 const post = <T = void>(path: string, body: unknown = {}) => request<T>("POST", path, body);
 
+/** Calls for one TRex server from the server database. */
+export function serverApi(id: string) {
+  const b = `/servers/${encodeURIComponent(id)}`;
+  return {
+    connect: () => post<ServerInfo>(`${b}/connect`),
+    disconnect: () => post(`${b}/disconnect`),
+
+    ports: () => request<PortInfo[]>("GET", `${b}/ports`),
+    acquire: (ports: number[], force = false) => post(`${b}/ports/acquire`, { ports, force }),
+    release: (ports: number[]) => post(`${b}/ports/release`, { ports }),
+    reset: (ports: number[]) => post(`${b}/ports/reset`, { ports }),
+    serviceMode: (ports: number[], enabled: boolean) =>
+      post(`${b}/ports/service-mode`, { ports, enabled }),
+
+    loadProfile: (req: ProfileRequest) => post(`${b}/traffic/profile`, req),
+    removeStreams: (ports: number[]) => post(`${b}/traffic/remove-streams`, { ports }),
+    start: (req: StartRequest) => post(`${b}/traffic/start`, req),
+    stop: (ports: number[], force = false) => post(`${b}/traffic/stop`, { ports, force }),
+    pause: (ports: number[]) => post(`${b}/traffic/pause`, { ports }),
+    resume: (ports: number[]) => post(`${b}/traffic/resume`, { ports }),
+    update: (ports: number[], mult: string, force = false) =>
+      post(`${b}/traffic/update`, { ports, mult, force }),
+
+    stats: () => request<StatsSnapshot>("GET", `${b}/stats`),
+    pgidStats: () => request<PgidStats>("GET", `${b}/stats/pgids`),
+    clearStats: (ports?: number[]) => post(`${b}/stats/clear`, { ports: ports ?? null }),
+  };
+}
+
+export type ServerApi = ReturnType<typeof serverApi>;
+
 export const api = {
-  session: () => request<SessionState>("GET", "/session"),
-  connect: (cfg: ConnectionConfig) => post<ServerInfo>("/session/connect", cfg),
-  disconnect: () => post("/session/disconnect"),
+  servers: () => request<ServerState[]>("GET", "/servers"),
+  createServer: (entry: ServerEntryIn) => post<ServerState>("/servers", entry),
+  updateServer: (id: string, entry: ServerEntryIn) =>
+    request<ServerState>("PUT", `/servers/${encodeURIComponent(id)}`, entry),
+  deleteServer: (id: string) => request<void>("DELETE", `/servers/${encodeURIComponent(id)}`),
+  server: serverApi,
 
-  ports: () => request<PortInfo[]>("GET", "/ports"),
-  acquire: (ports: number[], force = false) => post("/ports/acquire", { ports, force }),
-  release: (ports: number[]) => post("/ports/release", { ports }),
-  reset: (ports: number[]) => post("/ports/reset", { ports }),
-  serviceMode: (ports: number[], enabled: boolean) =>
-    post("/ports/service-mode", { ports, enabled }),
-
-  loadProfile: (req: ProfileRequest) => post("/traffic/profile", req),
-  removeStreams: (ports: number[]) => post("/traffic/remove-streams", { ports }),
-  start: (req: StartRequest) => post("/traffic/start", req),
-  stop: (ports: number[], force = false) => post("/traffic/stop", { ports, force }),
-  pause: (ports: number[]) => post("/traffic/pause", { ports }),
-  resume: (ports: number[]) => post("/traffic/resume", { ports }),
-  update: (ports: number[], mult: string, force = false) =>
-    post("/traffic/update", { ports, mult, force }),
-
-  stats: () => request<StatsSnapshot>("GET", "/stats"),
-  clearStats: (ports?: number[]) => post("/stats/clear", { ports: ports ?? null }),
+  profiles: () => request<ProfileCatalog>("GET", "/profiles"),
   events: () => request<TrexEvent[]>("GET", "/events"),
   clearEvents: () => post("/events/clear"),
-  pgidStats: () => request<PgidStats>("GET", "/stats/pgids"),
-  profiles: () => request<ProfileCatalog>("GET", "/profiles"),
 };
-
-export type Api = typeof api;

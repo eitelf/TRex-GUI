@@ -32,14 +32,14 @@ describe("pages (#17)", () => {
       "Logs",
     ]);
     expect(link("Server")).toHaveAttribute("aria-current", "page");
-    expect(screen.getByRole("region", { name: "Connection" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Server database" })).toBeInTheDocument();
     expect(document.title).toBe("Server · TRex GUI");
   });
 
   it("each page shows only its own content; hash URLs work (bookmark / back)", async () => {
     installFakeBridge({ connected: true, ports: [port(0)] });
     render(<App />);
-    await screen.findByTestId("server-version");
+    await screen.findByTestId("server-version-Lab A");
     expect(screen.queryByRole("region", { name: "Ports" })).not.toBeInTheDocument();
 
     await go("Traffic");
@@ -67,8 +67,8 @@ describe("pages (#17)", () => {
     bridge.state.events = [event(1, { message: "earlier event" })];
     window.location.hash = "#/traffic";
     render(<App />);
-    expect(screen.getByText(/Not connected to a TRex server/)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Connect on the Server page" })).toHaveAttribute(
+    expect(screen.getByText(/No TRex server connected/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Connect one on the Server page" })).toHaveAttribute(
       "href",
       "#/server",
     );
@@ -115,7 +115,7 @@ describe("global Stop (#16)", () => {
   it("is visible on every page and enabled only while something is running", async () => {
     const bridge = installFakeBridge({ connected: true, ports: [port(0), port(1)] });
     render(<App />);
-    await screen.findByTestId("server-version");
+    await screen.findByTestId("server-version-Lab A");
     expect(stopAll()).toBeDisabled();
     await waitFor(() => expect(bridge.ws()).toBeDefined());
     act(() =>
@@ -177,7 +177,7 @@ describe("global Stop (#16)", () => {
     });
     render(<App />);
     const stop = await screen.findByRole("button", { name: "Stop" });
-    expect(stop).toBeEnabled();
+    await waitFor(() => expect(stop).toBeEnabled()); // ports load when the server is shown
     fireEvent.click(stop);
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Take over and stop" }));
     await waitFor(() =>
@@ -186,8 +186,9 @@ describe("global Stop (#16)", () => {
   });
 
   it("planStop picks running ports and flags the foreign ones", () => {
-    expect(planStop([port(0), port(1)])).toBeNull();
-    const plan = planStop([
+    const srv = { id: "a", name: "A" };
+    expect(planStop(srv, [port(0), port(1)])).toBeNull();
+    const plan = planStop(srv, [
       port(0, { acquired: true, state: "transmitting" }),
       port(1, { state: "paused", owner: "x" }),
       port(2),

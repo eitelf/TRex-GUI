@@ -17,7 +17,8 @@ export default defineConfig({
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: {
-    command: `"${PYTHON}" -m trex_gui --no-browser --host 127.0.0.1 --port ${PORT} --static-dir dist`,
+    // own data dir: e2e never touches your real server database (#18)
+    command: `"${PYTHON}" -m trex_gui --no-browser --host 127.0.0.1 --port ${PORT} --static-dir dist --data-dir e2e-data`,
     url: `http://127.0.0.1:${PORT}/api/health`,
     reuseExistingServer: !process.env.CI,
     timeout: 60_000,
