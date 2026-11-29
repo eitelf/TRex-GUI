@@ -80,7 +80,7 @@ Browser end-to-end tests (real browser, bridge and TRex; start the Docker test s
 
 ```sh
 npx playwright install chromium   # once
-# Windows (PowerShell): $env:E2E_TREX_HOST="127.0.0.1"; $env:E2E_PYTHON="..ackend.venvScriptspython.exe"; $env:TREX_CLIENT_PATH="...trex-client"
+# Windows (PowerShell): $env:E2E_TREX_HOST="127.0.0.1"; $env:E2E_PYTHON="..\backend\.venv\Scripts\python.exe"; $env:TREX_CLIENT_PATH="..\.trex-client"
 # macOS/Linux:          export E2E_TREX_HOST=127.0.0.1 E2E_PYTHON=../backend/.venv/bin/python TREX_CLIENT_PATH=../.trex-client
 npm run build && npm run e2e
 ```
