@@ -270,12 +270,21 @@ class FakeTrexAdapter(TrexAdapter):
             p.stop_at = now + request.duration if request.duration > 0 else None
         self._emit(f"Port(s) {list(request.ports)} started (mult={request.mult})")
 
-    def stop(self, ports: Sequence[int]) -> None:
+    def stop(self, ports: Sequence[int], force: bool = False) -> None:
         self._advance()
+        taken = []
+        if force:  # take over ports owned by others (or nobody), like the real adapter
+            for pid in ports:
+                p = self._port(pid)
+                if p.owner != self._user():
+                    p.owner = self._user()
+                    taken.append(p)
         for p in self._owned(ports):
             if p.state in (PortState.TRANSMITTING, PortState.PAUSED):
                 p.state, p.tx_pps, p.stop_at = PortState.STREAMS, 0.0, None
                 self._emit(f"Port {p.port_id} stopped")
+        for p in taken:
+            p.owner = None
 
     def pause(self, ports: Sequence[int]) -> None:
         self._advance()
@@ -400,3 +409,14 @@ class FakeTrexAdapter(TrexAdapter):
             histogram={10: rx * 9 // 10, 20: rx - rx * 9 // 10} if rx else {},
         )
         return PgidStats(timestamp=time.time(), flow=[flow(7), flow(8)], latency=[latency])
+
+    # --- test/demo helper -----------------------------------------------------------------
+    def simulate_foreign_traffic(
+        self, port_id: int, owner: str = "console", mult: str = "1"
+    ) -> None:
+        """Make a port look like another user (e.g. the TRex console) is transmitting on it."""
+        self._advance()
+        p = self._port(port_id)
+        p.owner, p.stream_count = owner, max(1, p.stream_count)
+        p.mult, p.tx_pps = mult, parse_mult(mult, p.speed_gbps) * p.stream_count
+        p.state, p.stop_at = PortState.TRANSMITTING, None

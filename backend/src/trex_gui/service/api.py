@@ -74,6 +74,10 @@ class AcquireBody(PortsBody):
     force: bool = False
 
 
+class StopBody(PortsBody):
+    force: bool = False
+
+
 class ServiceModeBody(PortsBody):
     enabled: bool
 
@@ -278,8 +282,9 @@ def create_app(
         await session.call(a.start, body)
 
     @app.post("/api/traffic/stop", status_code=204, responses=errors)
-    async def stop(body: PortsBody) -> None:
-        await session.call(a.stop, body.ports)
+    async def stop(body: StopBody) -> None:
+        """Stop traffic; ``force`` also stops ports owned by others (takeover, #16)."""
+        await session.call(a.stop, body.ports, force=body.force)
 
     @app.post("/api/traffic/pause", status_code=204, responses=errors)
     async def pause(body: PortsBody) -> None:

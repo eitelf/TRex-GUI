@@ -186,3 +186,13 @@ def test_events_clear(client):
     assert client.get("/api/events").json()
     assert client.post("/api/events/clear").status_code == 204
     assert client.get("/api/events").json() == []
+
+
+def test_stop_force_over_api(client, fake):
+    connect(client)
+    fake.simulate_foreign_traffic(1, owner="console")
+    r = client.post("/api/traffic/stop", json={"ports": [1]})
+    assert r.status_code == 409 and r.json()["code"] == "port_not_acquired"
+    assert client.post("/api/traffic/stop", json={"ports": [1], "force": True}).status_code == 204
+    ports = {p["port_id"]: p for p in client.get("/api/ports").json()}
+    assert ports[1]["state"] == "streams" and ports[1]["owner"] is None

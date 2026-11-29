@@ -139,6 +139,7 @@ class TRexTimeoutError(TRexError):
         ),
         (TRexError("Port 0 is owned by 'bob'"), PortOwnedError),
         (TRexError("Port(s) [0] are not owned by you"), PortNotAcquiredError),
+        (TRexError("port(s) [0]: must be acquired"), PortNotAcquiredError),
         (TRexError("something else"), TrexGuiError),
     ],
 )

@@ -173,3 +173,25 @@ def test_trex_examples_load_and_transmit(trex: STLAdapter, example: str):
     assert wait_until(lambda: trex.get_stats().ports[0].opackets > 0, timeout=30)
     trex.stop([0])
     trex.remove_all_streams([0])
+
+
+def test_stop_traffic_started_by_another_session(trex: STLAdapter):
+    """#16: a GUI session can stop traffic another client started (verified TRex behaviour:
+    stop needs ownership, so the adapter takes over, stops and releases)."""
+    other = STLAdapter()
+    other.connect(cfg("it-console"))
+    try:
+        trex.release([0, 1])
+        other.acquire([0], force=True)
+        other.load_profile(ProfileRequest(path=PROFILE, ports=[0]))
+        other.start(StartRequest(ports=[0], mult="100pps"))
+        assert wait_until(lambda: ports(trex)[0].state is PortState.TRANSMITTING, timeout=10)
+        assert ports(trex)[0].owner == "it-console" and not ports(trex)[0].acquired
+        with pytest.raises(PortNotAcquiredError):
+            trex.stop([0])
+        trex.stop([0], force=True)
+        assert wait_until(lambda: ports(trex)[0].state is PortState.STREAMS, timeout=10)
+        assert ports(trex)[0].owner is None
+    finally:
+        other.disconnect(stop_traffic=False, release_ports=False)
+        trex.acquire([0, 1], force=True)

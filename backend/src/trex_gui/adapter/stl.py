@@ -237,7 +237,7 @@ def translate_error(exc: Exception) -> TrexGuiError:
         return ApiVersionMismatchError(msg)
     if "failed to get server response" in low or "unable to connect" in low:
         return ConnectionFailedError(msg)
-    if "not owned" in low or "not acquired" in low or "acquired ports" in low:
+    if any(s in low for s in ("not owned", "not acquired", "acquired ports", "must be acquired")):
         return PortNotAcquiredError(msg)
     if "owned by" in low or "is already acquired" in low:
         return PortOwnedError(msg)
@@ -449,8 +449,22 @@ class STLAdapter(TrexAdapter):
         )
 
     @_translated
-    def stop(self, ports: Sequence[int]) -> None:
-        self._c().stop(ports=list(ports))
+    def stop(self, ports: Sequence[int], force: bool = False) -> None:
+        c = self._c()
+        ids = list(ports)
+        if not force:
+            c.stop(ports=ids)
+            return
+        # TRex accepts stop only from the port owner (verified on v3.08): take over the ports
+        # we do not own, stop, then release those again so nobody is left blocked by us.
+        taken = [pid for pid in ids if not c.get_port(pid).is_acquired()]
+        if taken:
+            c.acquire(ports=taken, force=True)
+        try:
+            c.stop(ports=ids)
+        finally:
+            if taken:
+                c.release(ports=taken)
 
     @_translated
     def pause(self, ports: Sequence[int]) -> None:

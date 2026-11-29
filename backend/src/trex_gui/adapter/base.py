@@ -63,7 +63,10 @@ class TrexAdapter(ABC):
     def start(self, request: StartRequest) -> None: ...
 
     @abstractmethod
-    def stop(self, ports: Sequence[int]) -> None: ...
+    def stop(self, ports: Sequence[int], force: bool = False) -> None:
+        """Stop traffic. With ``force``, ports this session does not own (traffic started by
+        the TRex console, another GUI or a script) are taken over, stopped and released (#16).
+        """
 
     @abstractmethod
     def pause(self, ports: Sequence[int]) -> None: ...

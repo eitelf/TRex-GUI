@@ -197,3 +197,25 @@ def test_pgid_stats_only_for_pgid_profiles(trex: FakeTrexAdapter, clock: Clock):
     assert [f.pg_id for f in s.flow] == [7, 8] and s.latency[0].pg_id == 8
     assert s.flow[0].tx_pkts == int(2 * BASE_PPS * 10 / 2)
     assert s.latency[0].average > 0 and sum(s.latency[0].histogram.values()) > 0
+
+
+def test_stop_foreign_traffic_needs_force_then_releases(trex: FakeTrexAdapter, clock: Clock):
+    trex.simulate_foreign_traffic(1, owner="console", mult="2")
+    p1 = ports_by_id(trex)[1]
+    assert p1.state is PortState.TRANSMITTING and p1.owner == "console" and not p1.acquired
+    with pytest.raises(PortNotAcquiredError):
+        trex.stop([1])
+    trex.stop([1], force=True)
+    p1 = ports_by_id(trex)[1]
+    assert p1.state is PortState.STREAMS and p1.owner is None  # taken over, stopped, released
+
+
+def test_force_stop_keeps_own_ports_acquired(trex: FakeTrexAdapter):
+    trex.acquire([0])
+    trex.load_profile(ProfileRequest(path="udp.py", ports=[0]))
+    trex.start(StartRequest(ports=[0]))
+    trex.simulate_foreign_traffic(1)
+    trex.stop([0, 1], force=True)
+    p = ports_by_id(trex)
+    assert p[0].acquired and p[0].state is PortState.STREAMS
+    assert p[1].owner is None and p[1].state is PortState.STREAMS
