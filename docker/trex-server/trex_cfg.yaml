@@ -1,0 +1,13 @@
+# Two ports joined by a shared-memory memif link (port 0 = server, port 1 = client), so TX on
+# one port is RX on the other. Pure userspace: no NIC, no veth, no hugepages, no kernel modules.
+# memif instead of af_packet works under x86 emulation on ARM64 hosts (DECISIONS.md D-009).
+- version: 2
+  port_limit: 2
+  interfaces:
+    - "--vdev=net_memif0,role=server,socket=/run/trex-memif.sock,id=0"
+    - "--vdev=net_memif1,role=client,socket=/run/trex-memif.sock,id=0"
+  port_info:
+    - ip: 1.1.1.1
+      default_gw: 2.2.2.2
+    - ip: 2.2.2.2
+      default_gw: 1.1.1.1
