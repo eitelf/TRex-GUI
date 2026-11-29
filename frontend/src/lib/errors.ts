@@ -1,0 +1,63 @@
+import { ApiError } from "../api/client";
+
+export interface Explained {
+  title: string;
+  hint: string;
+  detail: string;
+}
+
+// Distinct, actionable messages per failure mode (issue #5).
+const EXPLAIN: Partial<Record<ApiError["code"], { title: string; hint: string }>> = {
+  connection_failed: {
+    title: "Connection refused or host unreachable",
+    hint: "Check the host name and RPC port, and that TRex is running in interactive mode (-i).",
+  },
+  timeout: {
+    title: "TRex did not respond in time",
+    hint: "The host is reachable but the server did not answer. It may be starting up or overloaded; try again or raise the timeout.",
+  },
+  api_version_mismatch: {
+    title: "Client/server API version mismatch",
+    hint: "The TRex Python client used by the bridge (TREX_CLIENT_PATH) must come from the same TRex release as the server.",
+  },
+  not_connected: {
+    title: "Not connected",
+    hint: "Connect to a TRex server first.",
+  },
+  port_owned: {
+    title: "Port owned by another user",
+    hint: "Use Force acquire to take it over, if you are sure nobody else is using it.",
+  },
+  port_not_acquired: {
+    title: "Port not acquired",
+    hint: "Acquire the port before sending traffic commands.",
+  },
+  invalid_profile: {
+    title: "Profile could not be loaded",
+    hint: "The path is resolved on the machine running the bridge. Check the path and the profile's tunables.",
+  },
+  invalid_state: {
+    title: "Not possible in the current port state",
+    hint: "Refresh the ports view and check the port state.",
+  },
+  network_error: {
+    title: "Bridge not reachable",
+    hint: "Is the trex-gui process still running?",
+  },
+  unauthorized: {
+    title: "Unauthorized",
+    hint: "The bridge requires an API token.",
+  },
+  validation_error: {
+    title: "Invalid input",
+    hint: "Check the form values.",
+  },
+};
+
+export function explainError(err: unknown): Explained {
+  if (err instanceof ApiError) {
+    const e = EXPLAIN[err.code] ?? { title: "TRex error", hint: "" };
+    return { ...e, detail: err.message };
+  }
+  return { title: "Unexpected error", hint: "", detail: String(err) };
+}
