@@ -1,17 +1,36 @@
 // Live updates from the bridge WebSocket (/api/ws) with automatic reconnect.
 import { useEffect, useRef, useState } from "react";
 
-import type { LiveMessage, PortInfo, StatsSnapshot, TrexEvent } from "./types";
+import type {
+  LiveMessage,
+  PgidStats,
+  PortInfo,
+  StatsSnapshot,
+  TrexEvent,
+} from "./types";
 
 export interface LiveState {
   online: boolean;
   ports: PortInfo[] | null;
   portsAt: number; // Date.now() when ports last arrived (0 = never)
   stats: StatsSnapshot | null;
+  history: StatsSnapshot[]; // oldest first, capped (telemetry charts, #9)
+  pgids: PgidStats | null;
   events: TrexEvent[];
 }
 
-const MAX_EVENTS = 500;
+export const MAX_EVENTS = 500;
+export const MAX_HISTORY = 600; // 10 min at the default 1 Hz
+
+export const EMPTY_LIVE: LiveState = {
+  online: false,
+  ports: null,
+  portsAt: 0,
+  stats: null,
+  history: [],
+  pgids: null,
+  events: [],
+};
 
 export function wsUrl(loc: Location = window.location): string {
   const proto = loc.protocol === "https:" ? "wss:" : "ws:";
@@ -22,8 +41,16 @@ export function reduceLive(state: LiveState, msg: LiveMessage): LiveState {
   switch (msg.type) {
     case "ports":
       return { ...state, ports: msg.data, portsAt: Date.now() };
-    case "stats":
-      return { ...state, stats: msg.data };
+    case "stats": {
+      const history = [...state.history, msg.data];
+      return {
+        ...state,
+        stats: msg.data,
+        history: history.length > MAX_HISTORY ? history.slice(-MAX_HISTORY) : history,
+      };
+    }
+    case "pgids":
+      return { ...state, pgids: msg.data };
     case "events":
       return { ...state, events: [...state.events, ...msg.data].slice(-MAX_EVENTS) };
     default:
@@ -32,13 +59,7 @@ export function reduceLive(state: LiveState, msg: LiveMessage): LiveState {
 }
 
 export function useLive(enabled: boolean): LiveState {
-  const [state, setState] = useState<LiveState>({
-    online: false,
-    ports: null,
-    portsAt: 0,
-    stats: null,
-    events: [],
-  });
+  const [state, setState] = useState<LiveState>(EMPTY_LIVE);
   const retry = useRef(0);
 
   useEffect(() => {

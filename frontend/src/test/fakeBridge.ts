@@ -2,7 +2,7 @@
 // WebSocket. Components and the real api client run unchanged on top of it.
 import { vi } from "vitest";
 
-import type { PortInfo, ServerInfo } from "../api/types";
+import type { PortInfo, PortStats, ServerInfo, StatsSnapshot, TrexEvent } from "../api/types";
 
 export interface Call {
   method: string;
@@ -61,6 +61,7 @@ export function installFakeBridge(opts: { connected?: boolean; ports?: PortInfo[
   const state = {
     connected: opts.connected ?? false,
     ports: opts.ports ?? [port(0), port(1)],
+    events: [] as TrexEvent[],
   };
   const calls: Call[] = [];
   const handlers = new Map<string, Handler>();
@@ -82,6 +83,10 @@ export function installFakeBridge(opts: { connected?: boolean; ports?: PortInfo[
       state.connected = false;
     },
     "GET /ports": () => ({ json: state.ports }),
+    "GET /events": () => ({ json: state.events }),
+    "POST /events/clear": () => {
+      state.events = [];
+    },
   };
 
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
@@ -91,7 +96,7 @@ export function installFakeBridge(opts: { connected?: boolean; ports?: PortInfo[
     calls.push({ method, path, body });
     const key = `${method} ${path}`;
     const h = handlers.get(key) ?? defaults[key];
-    const r = (h ? h(body) : undefined) ?? {};
+    const r = (h ? h(body) : undefined) ?? {}; // a handler may throw to simulate a network error
     const status = r.status ?? (r.json === undefined ? 204 : 200);
     return new Response(status === 204 ? null : JSON.stringify(r.json), {
       status,
@@ -116,4 +121,65 @@ export function installFakeBridge(opts: { connected?: boolean; ports?: PortInfo[
 
 export function apiError(status: number, code: string, message: string) {
   return () => ({ status, json: { code, message } });
+}
+
+export function portStats(port_id: number | null, over: Partial<PortStats> = {}): PortStats {
+  return {
+    port_id,
+    opackets: 0,
+    ipackets: 0,
+    obytes: 0,
+    ibytes: 0,
+    oerrors: 0,
+    ierrors: 0,
+    tx_pps: 0,
+    rx_pps: 0,
+    tx_bps: 0,
+    rx_bps: 0,
+    tx_bps_l1: 0,
+    rx_bps_l1: 0,
+    tx_util: 0,
+    rx_util: 0,
+    ...over,
+  };
+}
+
+/** A stats snapshot where port 0 sends `pps` and port 1 receives it (loopback). */
+export function snapshot(t: number, pps: number, over: Partial<StatsSnapshot> = {}): StatsSnapshot {
+  const p0 = portStats(0, {
+    tx_pps: pps,
+    tx_bps: pps * 512,
+    tx_bps_l1: pps * 672,
+    opackets: pps * t,
+    tx_util: 0.1,
+  });
+  const p1 = portStats(1, { rx_pps: pps, rx_bps: pps * 512, rx_bps_l1: pps * 672, ipackets: pps * t });
+  const total = portStats(null, {
+    tx_pps: pps,
+    rx_pps: pps,
+    tx_bps: pps * 512,
+    rx_bps: pps * 512,
+    tx_bps_l1: pps * 672,
+    rx_bps_l1: pps * 672,
+    opackets: pps * t,
+    ipackets: pps * t,
+  });
+  return {
+    timestamp: t,
+    global: { cpu_util: 12.5, rx_cpu_util: 3, rx_drop_bps: 0, queue_full: 0 },
+    ports: { "0": p0, "1": p1 },
+    total,
+    ...over,
+  };
+}
+
+export function event(seq: number, over: Partial<TrexEvent> = {}): TrexEvent {
+  return {
+    timestamp: 1_700_000_000 + seq,
+    severity: "info",
+    source: "server",
+    message: `event ${seq}`,
+    seq,
+    ...over,
+  };
 }

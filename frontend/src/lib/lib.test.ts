@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { ApiError } from "../api/client";
-import { reduceLive, wsUrl, type LiveState } from "../api/live";
+import { EMPTY_LIVE, reduceLive, wsUrl, type LiveState } from "../api/live";
 import { port } from "../test/fakeBridge";
 import { explainError } from "./errors";
 import { formatRate, formatSpeed } from "./format";
@@ -70,7 +70,7 @@ describe("live", () => {
     expect(wsUrl({ protocol: "https:", host: "gui" } as Location)).toBe("wss://gui/api/ws");
   });
   it("reduces messages and caps the event history", () => {
-    let s: LiveState = { online: true, ports: null, portsAt: 0, stats: null, events: [] };
+    let s: LiveState = { ...EMPTY_LIVE, online: true };
     s = reduceLive(s, { type: "ports", data: [port(3)] });
     expect(s.ports?.[0].port_id).toBe(3);
     const ev = { timestamp: 1, severity: "info" as const, source: "server", message: "m" };
@@ -85,5 +85,55 @@ describe("format", () => {
     expect(formatRate(12, "bps")).toBe("12 bps");
     expect(formatSpeed(10)).toBe("10 Gb/s");
     expect(formatSpeed(null)).toBe("—");
+  });
+});
+
+describe("telemetry helpers", () => {
+  it("niceMax rounds up to 1/2/2.5/5/10 steps", async () => {
+    const { niceMax } = await import("../components/LineChart");
+    expect(niceMax(0)).toBe(1);
+    expect(niceMax(7)).toBe(10);
+    expect(niceMax(1800)).toBe(2000);
+    expect(niceMax(2300)).toBe(2500);
+    expect(niceMax(42_000_000)).toBe(50_000_000);
+  });
+  it("toSamples picks scope and layer", async () => {
+    const { toSamples } = await import("../components/TelemetryPanel");
+    const { snapshot } = await import("../test/fakeBridge");
+    const h = [snapshot(1, 10), snapshot(2, 20)];
+    expect(toSamples(h, "total", "l1").bps.map((s) => s.values.tx)).toEqual([6720, 13440]);
+    expect(toSamples(h, "total", "l2").bps[1].values.rx).toBe(10240);
+    expect(toSamples(h, "1", "l1").pps[1].values).toEqual({ tx: 0, rx: 20 });
+    expect(toSamples(h, "9", "l1").pps).toEqual([]);
+  });
+  it("formats counts and microseconds", async () => {
+    const { formatCount, formatUsec } = await import("./format");
+    expect(formatCount(2023)).toBe("2,023");
+    expect(formatCount(1_234_567)).toBe("1,234,567");
+    expect(formatUsec(37)).toBe("37 µs");
+    expect(formatUsec(9285)).toBe("9.29 ms");
+    expect(formatUsec(1.25)).toBe("1.3 µs");
+  });
+});
+
+describe("mergeEvents", () => {
+  it("dedupes by seq, keeps local events, hides cleared, sorts by time", async () => {
+    const { mergeEvents } = await import("./events");
+    const { event } = await import("../test/fakeBridge");
+    const local = { ...event(0), seq: -1, source: "ui", timestamp: 1_700_000_002.5 };
+    const out = mergeEvents([event(1), event(2)], [event(2), event(3)], [local], 1);
+    expect(out.map((e) => e.seq)).toEqual([2, -1, 3]);
+  });
+});
+
+describe("axis format", () => {
+  it("trims trailing zeros", async () => {
+    const { formatRateShort } = await import("./format");
+    expect(formatRateShort(500_000, "bps")).toBe("500 kbps");
+    expect(formatRateShort(1_250_000, "bps")).toBe("1.25 Mbps");
+    expect(formatRateShort(0, "pps")).toBe("0 pps");
+    expect(formatRateShort(100, "pps")).toBe("100 pps");
+    expect(formatRateShort(2_000, "pps")).toBe("2 kpps");
+    expect(formatRateShort(2_500, "pps")).toBe("2.5 kpps");
   });
 });

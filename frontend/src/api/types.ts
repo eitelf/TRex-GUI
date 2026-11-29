@@ -88,6 +88,7 @@ export interface TrexEvent {
   severity: "info" | "warning" | "error";
   source: string;
   message: string;
+  seq: number;
 }
 
 export type ErrorCode =
@@ -108,4 +109,44 @@ export type LiveMessage =
   | { type: "hello"; data: { version: string; interval: number } }
   | { type: "stats"; data: StatsSnapshot }
   | { type: "ports"; data: PortInfo[] }
-  | { type: "events"; data: TrexEvent[] };
+  | { type: "events"; data: TrexEvent[] }
+  | { type: "pgids"; data: PgidStats };
+
+export interface FlowStats {
+  pg_id: number;
+  tx_pkts: number;
+  rx_pkts: number;
+  tx_bytes: number;
+  rx_bytes: number;
+  tx_pps: number;
+  rx_pps: number;
+  tx_bps: number;
+  rx_bps: number;
+  tx_bps_l1: number;
+  rx_bps_l1: number;
+}
+
+export interface LatencyStats {
+  pg_id: number;
+  average: number;
+  jitter: number;
+  total_min: number;
+  total_max: number;
+  last_max: number;
+  dropped: number;
+  out_of_order: number;
+  dup: number;
+  seq_too_high: number;
+  seq_too_low: number;
+  histogram: Record<string, number>;
+}
+
+export interface PgidStats {
+  timestamp: number;
+  flow: FlowStats[];
+  latency: LatencyStats[];
+  flow_rx_err: number;
+  flow_tx_err: number;
+  latency_old_flow: number;
+  latency_bad_hdr: number;
+}

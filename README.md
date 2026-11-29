@@ -4,7 +4,8 @@ An API-first web GUI for [Cisco TRex](https://github.com/cisco-system-traffic-ge
 starting with Stateless (STL) mode.
 
 > **Status:** MVP in progress. Done: adapter layer, bridge API, Docker test server, and the UI
-> for connecting, ports and STL traffic control. Next: live telemetry and the event log; see the
+> for connecting, ports, STL traffic control, live telemetry (incl. pg_id latency) and the event
+> log. Remaining for the MVP: cross-platform install docs; see the
 > [issues](https://github.com/eitelf/TRex-GUI/issues).
 
 ## Architecture

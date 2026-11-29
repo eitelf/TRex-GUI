@@ -39,9 +39,10 @@ interface Props {
   config: ConnectionConfig | null;
   onConnected: (server: ServerInfo, cfg: ConnectionConfig) => void;
   onDisconnected: () => void;
+  onFailed?: (err: unknown) => void;
 }
 
-export function ConnectionPanel({ server, config, onConnected, onDisconnected }: Props) {
+export function ConnectionPanel({ server, config, onConnected, onDisconnected, onFailed }: Props) {
   const [cfg, setCfg] = useState<ConnectionConfig>(loadLast);
   const [timeout, setTimeoutText] = useState(cfg.sync_timeout ? String(cfg.sync_timeout) : "");
   const [busy, setBusy] = useState(false);
@@ -62,6 +63,7 @@ export function ConnectionPanel({ server, config, onConnected, onDisconnected }:
       onConnected(info, body);
     } catch (err) {
       setError(explainError(err));
+      onFailed?.(err);
     } finally {
       setBusy(false);
     }

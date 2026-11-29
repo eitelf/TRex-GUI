@@ -1,14 +1,26 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { api } from "./api/client";
+import { ApiError, api } from "./api/client";
 import { useLive } from "./api/live";
-import type { ConnectionConfig, PortInfo, ProfileRequest, ServerInfo } from "./api/types";
+import type {
+  ConnectionConfig,
+  ErrorCode,
+  PortInfo,
+  ProfileRequest,
+  ServerInfo,
+  TrexEvent,
+} from "./api/types";
 import { ConnectionPanel } from "./components/ConnectionPanel";
 import { ErrorBanner } from "./components/ErrorBanner";
+import { EventLog } from "./components/EventLog";
 import { PortsPanel } from "./components/PortsPanel";
+import { TelemetryPanel } from "./components/TelemetryPanel";
 import { TrafficPanel } from "./components/TrafficPanel";
 import { explainError, type Explained } from "./lib/errors";
+import { mergeEvents } from "./lib/events";
 import { applyTheme, loadThemeChoice, saveThemeChoice, type ThemeChoice } from "./theme";
+
+const UI_ONLY_CODES = new Set<ErrorCode>(["network_error", "validation_error", "unauthorized"]);
 
 const THEMES: { value: ThemeChoice; label: string }[] = [
   { value: "system", label: "System" },
@@ -36,6 +48,41 @@ export default function App() {
   // (issue #6: "state updates live").
   const ports = live.ports && live.portsAt >= rest.at ? live.ports : rest.ports;
 
+  // --- event log (#10) -----------------------------------------------------------------
+  const [eventHistory, setEventHistory] = useState<TrexEvent[]>([]);
+  const [localEvents, setLocalEvents] = useState<TrexEvent[]>([]);
+  const [clearedSeq, setClearedSeq] = useState(0);
+  const localSeq = useRef(0);
+  const events = useMemo(
+    () => mergeEvents(eventHistory, live.events, localEvents, clearedSeq),
+    [eventHistory, live.events, localEvents, clearedSeq],
+  );
+  const loadEventHistory = useCallback(() => {
+    api
+      .events()
+      .then((list) => setEventHistory(Array.isArray(list) ? list : []))
+      .catch(() => undefined);
+  }, []);
+  const logLocal = useCallback((err: unknown) => {
+    // Errors the bridge records itself arrive via history/WebSocket; log only the rest.
+    if (err instanceof ApiError && !UI_ONLY_CODES.has(err.code)) return;
+    const message = err instanceof Error ? err.message : String(err);
+    localSeq.current -= 1;
+    const ev: TrexEvent = {
+      timestamp: Date.now() / 1000,
+      severity: "error",
+      source: "ui",
+      message,
+      seq: localSeq.current,
+    };
+    setLocalEvents((l) => [...l, ev]);
+  }, []);
+  const clearEvents = useCallback(() => {
+    setClearedSeq(Math.max(clearedSeq, ...events.map((e) => e.seq)));
+    setLocalEvents([]);
+    api.clearEvents().catch(() => undefined);
+  }, [clearedSeq, events]);
+
   const refreshPorts = useCallback(async () => {
     const list = await api.ports();
     setRest({ ports: list, at: Date.now() });
@@ -46,11 +93,12 @@ export default function App() {
     (s: ServerInfo, c: ConnectionConfig | null) => {
       setServer(s);
       setConfig(c);
+      loadEventHistory();
       refreshPorts()
         .then((list) => setSelected(new Set(list.map((p) => p.port_id))))
         .catch((e) => setError(explainError(e)));
     },
-    [refreshPorts],
+    [refreshPorts, loadEventHistory],
   );
 
   // Restore an existing bridge session (e.g. after a page reload).
@@ -59,9 +107,10 @@ export default function App() {
       .session()
       .then((s) => {
         if (s.connected && s.server) onConnected(s.server, s.config);
+        else loadEventHistory();
       })
       .catch(() => undefined);
-  }, [onConnected]);
+  }, [onConnected, loadEventHistory]);
 
   /** Run a command, then refresh ports. Returns true on success. */
   const run = useCallback(
@@ -73,13 +122,14 @@ export default function App() {
         return true;
       } catch (e) {
         setError(explainError(e));
+        logLocal(e);
         return false;
       } finally {
         await refreshPorts().catch(() => undefined);
         setBusy(false);
       }
     },
-    [refreshPorts],
+    [refreshPorts, logLocal],
   );
 
   const onDisconnected = () => {
@@ -122,6 +172,10 @@ export default function App() {
           config={config}
           onConnected={onConnected}
           onDisconnected={onDisconnected}
+          onFailed={(e) => {
+            logLocal(e);
+            loadEventHistory(); // the bridge recorded the failed attempt
+          }}
         />
         {error && <ErrorBanner error={error} onClose={() => setError(null)} />}
         {connected && (
@@ -146,8 +200,16 @@ export default function App() {
               onResume={(ids) => run(() => api.resume(ids))}
               onUpdate={(ids, mult) => run(() => api.update(ids, mult))}
             />
+            <TelemetryPanel
+              stats={live.stats}
+              history={live.history}
+              pgids={live.pgids}
+              busy={busy}
+              onClearStats={() => run(() => api.clearStats())}
+            />
           </>
         )}
+        <EventLog events={events} onClear={clearEvents} />
       </main>
     </div>
   );

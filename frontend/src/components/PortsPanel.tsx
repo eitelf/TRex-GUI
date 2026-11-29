@@ -69,7 +69,7 @@ export function PortsPanel(props: Props) {
         </div>
       </div>
       <div className="table-wrap">
-        <table>
+        <table aria-label="Port list">
           <thead>
             <tr>
               <th>

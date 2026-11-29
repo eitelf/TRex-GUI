@@ -200,3 +200,37 @@ Status values: `Accepted` · `Proposed` (awaiting user confirmation) · `Superse
 - **Testing:** Vitest + Testing Library run the real components on a fake bridge (mocked
   `fetch` and WebSocket). Playwright e2e drives a real browser, the bridge and TRex in the CI
   integration job (`frontend/e2e`).
+
+## D-014 — Telemetry dashboard and event log (#9 #10)
+- **Date:** 2026-11-29 · **Status:** Accepted
+- **Charts:** a small dependency-free SVG line chart (`LineChart.tsx`). No chart library
+  (Recharts/uPlot); two time-series charts don't justify a dependency, and owning the SVG
+  lets us follow the dataviz rules exactly:
+  - one y-axis only; bit rate and packet rate are separate charts, never dual-axis
+  - 2 px lines with a surface halo, so the overlapping TX/RX lines on a loopback stay visible
+  - legend plus direct end labels, nudged apart when they collide
+  - recessive grid; trimmed axis ticks
+  - a crosshair that snaps to the nearest sample, with a tooltip listing every series
+  - keyboard access (focus, arrow keys, Esc)
+  - the per-port table doubles as the chart's table view
+- **Colors:** TX = categorical slot 1 (blue), RX = slot 2 (orange), with separate light and
+  dark steps. Checked with the dataviz validator against our surfaces (`#ffffff` and
+  `#171b21`): all checks pass, with CVD ΔE 24.7 (light) / 26.8 (dark). Colors follow the
+  entity (TX/RX), so changing the scope never repaints them.
+- **History:** the WebSocket reducer keeps the last 600 samples (10 min at 1 Hz) in the
+  browser. "Pause charts" freezes a snapshot of the history while tiles and tables stay
+  live. The time axis follows server sample timestamps, not the browser clock.
+- **Counters are exact** (thousands separators, never "1.2 M"); rates are scaled (kbps,
+  Mpps).
+- **pg_id stats:** `TrexAdapter.get_pgid_stats()` uses `get_active_pgids()` plus
+  `get_pgid_stats(ids)` and sums per-port values (verified shape for TRex v3.08:
+  `{metric: {port: v, "total": v}}`; latency in µs with a log-bucket histogram). The bridge
+  pushes it as WebSocket `pgids` and serves `GET /api/stats/pgids`. Note: `total_max` stays 0
+  until the first sampling window closes.
+- **Event log:** the bridge is the single recorder. TRex async events, poller errors
+  (`bridge`) and every failed API call (`api`, `[code] path: message`) get a unique `seq`,
+  are kept in a 500-entry history (`GET /api/events`, `POST /api/events/clear`) and are pushed
+  live. The UI merges history and pushes by `seq`, and adds only errors the bridge can't see
+  (bridge unreachable, validation) as `ui` events. Clear uses a `seq` high-water mark plus
+  clearing the bridge history. Event times are the client's receive time (TRex's own `ts` is
+  also client-side and only to the second).

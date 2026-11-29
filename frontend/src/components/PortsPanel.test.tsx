@@ -22,7 +22,7 @@ describe("ports view (#6)", () => {
       port(0, { owner: "me", acquired: true, state: "transmitting", stream_count: 2 }),
       port(1, { owner: "bob", link_up: false, service_mode: true }),
     ]);
-    const table = screen.getByRole("table");
+    const table = screen.getByRole("table", { name: "Port list" });
     for (const h of ["Port", "Driver", "Speed", "Link", "Owner", "State", "Service", "Streams"])
       expect(within(table).getByRole("columnheader", { name: h })).toBeInTheDocument();
     const rows = within(table).getAllByRole("row");
