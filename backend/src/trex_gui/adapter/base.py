@@ -1,0 +1,85 @@
+"""Adapter interface.
+
+The interface is synchronous on purpose. The TRex client is synchronous and not thread-safe,
+so the service layer runs each adapter on its own dedicated worker thread.
+"""
+
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from collections.abc import Sequence
+
+from .models import (
+    ConnectionConfig,
+    Event,
+    PortInfo,
+    ProfileRequest,
+    ServerInfo,
+    StartRequest,
+    StatsSnapshot,
+)
+
+
+class TrexAdapter(ABC):
+    # --- connection -------------------------------------------------------------------
+    @abstractmethod
+    def connect(self, config: ConnectionConfig) -> ServerInfo: ...
+
+    @abstractmethod
+    def disconnect(self, stop_traffic: bool = True, release_ports: bool = True) -> None: ...
+
+    @abstractmethod
+    def is_connected(self) -> bool: ...
+
+    @abstractmethod
+    def get_server_info(self) -> ServerInfo: ...
+
+    # --- ports ------------------------------------------------------------------------
+    @abstractmethod
+    def get_ports(self) -> list[PortInfo]: ...
+
+    @abstractmethod
+    def acquire(self, ports: Sequence[int], force: bool = False) -> None: ...
+
+    @abstractmethod
+    def release(self, ports: Sequence[int]) -> None: ...
+
+    @abstractmethod
+    def reset(self, ports: Sequence[int]) -> None:
+        """Force-acquire, stop, remove streams and clear stats."""
+
+    @abstractmethod
+    def set_service_mode(self, ports: Sequence[int], enabled: bool) -> None: ...
+
+    # --- traffic ----------------------------------------------------------------------
+    @abstractmethod
+    def load_profile(self, request: ProfileRequest) -> None: ...
+
+    @abstractmethod
+    def remove_all_streams(self, ports: Sequence[int]) -> None: ...
+
+    @abstractmethod
+    def start(self, request: StartRequest) -> None: ...
+
+    @abstractmethod
+    def stop(self, ports: Sequence[int]) -> None: ...
+
+    @abstractmethod
+    def pause(self, ports: Sequence[int]) -> None: ...
+
+    @abstractmethod
+    def resume(self, ports: Sequence[int]) -> None: ...
+
+    @abstractmethod
+    def update(self, ports: Sequence[int], mult: str, force: bool = False) -> None: ...
+
+    # --- telemetry --------------------------------------------------------------------
+    @abstractmethod
+    def get_stats(self, ports: Sequence[int] | None = None) -> StatsSnapshot: ...
+
+    @abstractmethod
+    def clear_stats(self, ports: Sequence[int] | None = None) -> None: ...
+
+    @abstractmethod
+    def pop_events(self) -> list[Event]:
+        """Return and clear pending async server events."""

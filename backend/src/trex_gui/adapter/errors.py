@@ -1,0 +1,45 @@
+"""Typed errors. Adapters map TRex client exceptions (TRexError and others) onto these."""
+
+from __future__ import annotations
+
+
+class TrexGuiError(Exception):
+    """Base class. ``code`` is a stable machine-readable identifier used by the bridge API."""
+
+    code = "trex_error"
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+        self.message = message
+
+
+class NotConnectedError(TrexGuiError):
+    code = "not_connected"
+
+
+class ConnectionFailedError(TrexGuiError):
+    code = "connection_failed"
+
+
+class ApiTimeoutError(TrexGuiError):
+    code = "timeout"
+
+
+class ApiVersionMismatchError(TrexGuiError):
+    code = "api_version_mismatch"
+
+
+class PortNotAcquiredError(TrexGuiError):
+    code = "port_not_acquired"
+
+
+class PortOwnedError(TrexGuiError):
+    code = "port_owned"
+
+
+class InvalidProfileError(TrexGuiError):
+    code = "invalid_profile"
+
+
+class InvalidStateError(TrexGuiError):
+    code = "invalid_state"
