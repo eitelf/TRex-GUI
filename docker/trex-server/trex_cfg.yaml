@@ -3,6 +3,10 @@
 # memif instead of af_packet works under x86 emulation on ARM64 hosts (DECISIONS.md D-009).
 - version: 2
   port_limit: 2
+  # Run all TRex threads on one core (TRex "low end" mode), so the server starts on 2-vCPU CI
+  # runners and in small Docker VMs. Fine for API tests (D-009).
+  low_end: true
+  low_end_core: 0
   interfaces:
     - "--vdev=net_memif0,role=server,socket=/run/trex-memif.sock,id=0"
     - "--vdev=net_memif1,role=client,socket=/run/trex-memif.sock,id=0"
