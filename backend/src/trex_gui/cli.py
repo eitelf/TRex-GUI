@@ -17,6 +17,7 @@ from urllib.parse import quote
 
 from . import __version__
 from .adapter import FakeTrexAdapter, TrexAdapter
+from .profiles import default_sources
 from .service.api import BridgeSettings, create_app, is_loopback
 from .tls import TlsError, check_pair, default_data_dir, describe, ensure_self_signed
 
@@ -118,6 +119,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="simulated TRex, no server needed [TREX_GUI_DEMO=1]",
     )
     p.add_argument(
+        "--profile-dir",
+        action="append",
+        default=[
+            d for d in (_env("TREX_GUI_PROFILE_DIRS", "") or "").split(os.pathsep) if d.strip()
+        ],
+        help="extra folder with your own profiles for the profile library (repeatable) "
+        "[TREX_GUI_PROFILE_DIRS, separated by os.pathsep]",
+    )
+    p.add_argument(
         "--client-path",
         default=_env("TREX_CLIENT_PATH"),
         help="TRex release directory containing the Python client [TREX_CLIENT_PATH]",
@@ -156,6 +166,7 @@ def build_settings(args: argparse.Namespace) -> BridgeSettings:
         stats_interval=args.stats_interval,
         token=args.token,
         static_dir=args.static_dir or default_static_dir(),
+        profile_sources=default_sources(args.client_path, args.profile_dir),
     )
 
 

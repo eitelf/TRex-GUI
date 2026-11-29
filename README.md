@@ -47,12 +47,15 @@ python -m pytest              # unit tests; no server needed
 The GUI uses the Python client that ships with every TRex release. It isn't vendored in this
 repo (D-005). Set `TREX_CLIENT_PATH` to one of these:
 
-- a TRex release directory (e.g. `v3.08/`), or
-- the client exported from the test image with
-  `python scripts/trex_test_server.py export-client`, which writes `.trex-client/`.
+- a TRex release directory (e.g. `v3.08/`);
+- the client fetched by `python scripts/fetch_trex_client.py`, which works on every OS. It
+  downloads TRex v3.08, extracts the client plus the example profiles (about 26 MB) into
+  `trex-release/v3.08`, and prints the path to set;
+- or the client exported from the test image with
+  `python scripts/trex_test_server.py export-client` (`.trex-client/`).
 
-The client's Linux-only bundled `pyzmq`/`scapy` are replaced by the pip packages from the
-`[trex]` extra, so it works on every OS (D-010).
+TRex's own patched scapy is used on every OS (D-017); only its Linux-only `pyzmq` is replaced
+by the pip package from the `[trex]` extra.
 
 ## Test server (Docker) and integration tests
 
@@ -114,6 +117,7 @@ options (each also settable as an environment variable, see `trex-gui --help`):
 | `--tls-san` | `TREX_GUI_TLS_SAN` | host names | extra names/IPs for the self-signed certificate |
 | `--data-dir` | `TREX_GUI_DATA_DIR` | per OS | where the self-signed certificate is stored |
 | `--client-path` | `TREX_CLIENT_PATH` | — | TRex release directory (Python client) |
+| `--profile-dir` | `TREX_GUI_PROFILE_DIRS` | — | extra profile folders for the profile library (repeatable; env: `:`/`;`-separated) |
 | `--demo` | `TREX_GUI_DEMO=1` | off | simulated TRex |
 
 **HTTPS:** `trex-gui --https` serves `https://<host>/` and redirects `http://<host>/` to it.
@@ -124,6 +128,13 @@ reused. It covers localhost, 127.0.0.1, ::1 and the host name; add more names wi
 ```sh
 trex-gui --tls-cert /path/fullchain.pem --tls-key /path/privkey.pem
 ```
+
+**Profile library:** the Traffic panel lists TRex's bundled example profiles (`stl/` of the
+TRex release in `TREX_CLIENT_PATH`: 113 in v3.08), plus your own folders from
+`--profile-dir`. You can search, see each profile's description and tunables, and insert
+their defaults. Profiles are listed without running them; any other path can still be typed
+in. 108 of the 113 v3.08 examples load on a plain 2-port setup; the rest need TPG, WLC or
+NIC features (D-017).
 
 Ports 80/443 need no special rights on Windows and macOS. On Linux, use the systemd service
 below, or pick unprivileged ports for a quick try: `trex-gui --port 8080`.
@@ -176,12 +187,13 @@ sudo apt install -y nodejs
 ```
 
 **2. TRex Python client.** If TRex runs on this host, use its release directory (e.g.
-`/opt/trex/v3.08`). Otherwise download the release and extract only the client:
+`/opt/trex/v3.08`). Otherwise download the release and extract only the client and the
+example profiles (`stl/`, shown in the GUI's profile library):
 
 ```sh
 sudo mkdir -p /opt/trex && cd /opt/trex
 sudo curl -fLO https://trex-tgn.cisco.com/trex/release/v3.08.tar.gz
-sudo tar -xzf v3.08.tar.gz v3.08/automation/trex_control_plane/interactive v3.08/external_libs
+sudo tar -xzf v3.08.tar.gz v3.08/automation/trex_control_plane/interactive v3.08/external_libs v3.08/stl
 sudo rm v3.08.tar.gz
 ```
 

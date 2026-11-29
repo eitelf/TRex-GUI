@@ -2,6 +2,7 @@
 import type {
   ConnectionConfig,
   ErrorCode,
+  ProfileCatalog,
   PgidStats,
   PortInfo,
   ProfileRequest,
@@ -75,6 +76,7 @@ export const api = {
   events: () => request<TrexEvent[]>("GET", "/events"),
   clearEvents: () => post("/events/clear"),
   pgidStats: () => request<PgidStats>("GET", "/stats/pgids"),
+  profiles: () => request<ProfileCatalog>("GET", "/profiles"),
 };
 
 export type Api = typeof api;

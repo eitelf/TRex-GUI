@@ -139,6 +139,7 @@ test("live telemetry, pg_id latency and event log (#9 #10)", async ({ page }) =>
   await page.getByRole("button", { name: "Resume charts" }).click();
 
   // hover the chart: crosshair tooltip lists TX and RX
+  await pps.scrollIntoViewIfNeeded(); // mouse coordinates are viewport-relative
   const box = (await pps.boundingBox())!;
   await page.mouse.move(box.x + box.width - 80, box.y + box.height / 2);
   await expect(pps.getByRole("status")).toContainText("TX");
@@ -157,6 +158,45 @@ test("live telemetry, pg_id latency and event log (#9 #10)", async ({ page }) =>
   await page.getByRole("button", { name: "Clear", exact: true }).click();
   await expect(page.getByText("No events yet.")).toBeVisible();
 
+  await page.getByRole("button", { name: "Remove all streams" }).click();
+  await page.getByLabel("Select all ports").check();
+  await page.getByRole("button", { name: "Release" }).click();
+  await page.getByRole("button", { name: "Disconnect" }).click();
+});
+
+test("profile library: pick and run TRex example profiles (#15)", async ({ page }) => {
+  await openFresh(page);
+  await page.getByLabel("Host").fill(HOST!);
+  await page.getByLabel("Username").fill("e2e");
+  await page.getByLabel("Timeout (s)").fill("10");
+  await page.getByRole("button", { name: "Connect" }).click();
+  await expect(page.getByTestId("server-version")).toHaveText(/^v3\./);
+  await page.getByRole("button", { name: "Force acquire…" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Force acquire" }).click();
+  await expect(youTags(page)).toHaveCount(2);
+  await page.getByRole("button", { name: "Remove all streams" }).click();
+  await page.getByLabel("Select port 1").uncheck();
+
+  const library = page.getByRole("listbox", { name: "Profile library" });
+  await expect(page.getByLabel("Profile source")).toContainText(/TRex examples \(1\d\d\)/);
+  await page.getByLabel("Search profiles").fill("imix");
+  await library.selectOption({ label: "imix.py" }); // field-engine example (STLVM)
+  await expect(page.getByLabel(/Profile file/)).toHaveValue(/[\\/]stl[\\/]imix\.py$/);
+  await shot(page, "profile-library");
+  await page.getByRole("button", { name: "Load profile" }).click();
+  await expect(page.getByTestId("streams-0")).toHaveText("3");
+  await page.getByLabel("Multiplier").fill("100pps");
+  await page.getByRole("button", { name: "Start", exact: true }).click();
+  await expect(state(page, 0)).toHaveText("Transmitting");
+  await expect(page.getByTestId("opackets-0")).not.toHaveText("0");
+  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  await expect(state(page, 0)).toHaveText("Streams loaded");
+  await page.getByRole("button", { name: "Remove all streams" }).click();
+
+  await page.getByLabel("Search profiles").fill("");
+  await library.selectOption({ label: "udp_1pkt_simple.py" });
+  await page.getByRole("button", { name: "Load profile" }).click();
+  await expect(page.getByTestId("streams-0")).toHaveText("1");
   await page.getByRole("button", { name: "Remove all streams" }).click();
   await page.getByLabel("Select all ports").check();
   await page.getByRole("button", { name: "Release" }).click();

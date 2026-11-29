@@ -151,3 +151,35 @@ export interface PgidStats {
   latency_old_flow: number;
   latency_bad_hdr: number;
 }
+
+// --- profile library (#15) -------------------------------------------------------------
+export interface Tunable {
+  name: string;
+  default: string | null;
+  type: string | null;
+  choices: string[] | null;
+  required: boolean;
+  help: string | null;
+}
+
+export interface ProfileInfo {
+  path: string;
+  name: string;
+  folder: string;
+  source: string;
+  kind: string;
+  description: string | null;
+  tunables: Tunable[];
+}
+
+export interface ProfileSource {
+  label: string;
+  path: string;
+  count: number;
+  error: string | null;
+}
+
+export interface ProfileCatalog {
+  sources: ProfileSource[];
+  profiles: ProfileInfo[];
+}

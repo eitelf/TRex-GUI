@@ -13,7 +13,7 @@ import logging
 import time
 from collections import deque
 from collections.abc import AsyncIterator, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +35,7 @@ from ..adapter.models import (
     StartRequest,
     StatsSnapshot,
 )
+from ..profiles import ProfileCatalog, ProfileLibrary
 from .session import Session
 
 log = logging.getLogger("trex_gui.bridge")
@@ -60,6 +61,8 @@ class BridgeSettings:
     token: str | None = None  # required when the bridge listens beyond loopback (D-007)
     static_dir: Path | None = None  # built UI (frontend/dist)
     event_history: int = 500
+    # profile library (#15): (label, folder) pairs, e.g. TRex examples + custom folders
+    profile_sources: list[tuple[str, Path]] = field(default_factory=list)
 
 
 # --- request bodies -------------------------------------------------------------------
@@ -300,6 +303,13 @@ def create_app(
     @app.post("/api/stats/clear", status_code=204, responses=errors)
     async def clear_stats(body: StatsClearBody) -> None:
         await session.call(a.clear_stats, body.ports)
+
+    library = ProfileLibrary(settings.profile_sources)
+
+    @app.get("/api/profiles", response_model=ProfileCatalog)
+    async def list_profiles() -> ProfileCatalog:
+        """TRex example profiles and custom folders, read statically (#15)."""
+        return await asyncio.to_thread(library.scan)
 
     @app.get("/api/events", response_model=list[Event])
     async def get_events() -> list[Event]:

@@ -3,6 +3,7 @@ import { useState } from "react";
 import type { PortInfo, ProfileRequest, StartRequest } from "../api/types";
 import { allowed, reason, type Action } from "../lib/portRules";
 import { parseTunables, TunablesError } from "../lib/tunables";
+import { ProfileLibrary } from "./ProfileLibrary";
 
 const RECENT_KEY = "trex-gui.recent-profiles";
 
@@ -81,9 +82,21 @@ export function TrafficPanel(props: Props) {
 
       <fieldset className="group">
         <legend>Profile</legend>
+        <ProfileLibrary
+          selectedPath={path.trim()}
+          onPick={(p) => {
+            setPath(p.path);
+            setTunables("");
+            setTunablesError(null);
+          }}
+          onInsertTunables={(text) => {
+            setTunables(text);
+            setTunablesError(null);
+          }}
+        />
         <div className="form-grid">
           <label className="span-2">
-            Profile file (.py, .yaml, .pcap)
+            Profile file (from the library above, or any path)
             <input
               list="recent-profiles"
               value={path}

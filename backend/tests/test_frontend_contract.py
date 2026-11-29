@@ -27,6 +27,10 @@ PAIRS = {
     "FlowStats": "FlowStats",
     "LatencyStats": "LatencyStats",
     "PgidStats": "PgidStats",
+    "Tunable": "Tunable",
+    "ProfileInfo": "ProfileInfo",
+    "ProfileSource": "ProfileSource",
+    "ProfileCatalog": "ProfileCatalog",
 }
 
 

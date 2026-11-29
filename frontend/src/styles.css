@@ -672,3 +672,44 @@ td.msg {
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
   font-size: 12px;
 }
+
+/* --- profile library (#15) ----------------------------------------------------------- */
+.library {
+  display: grid;
+  gap: 8px;
+}
+
+.library-list {
+  width: 100%;
+  font-size: 13px;
+  padding: 4px;
+}
+
+.library-list optgroup {
+  color: var(--muted);
+  font-style: normal;
+}
+
+.library-list option {
+  color: var(--text);
+  padding: 2px 4px;
+}
+
+.profile-details {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 10px;
+  display: grid;
+  gap: 6px;
+  background: var(--surface-2);
+}
+
+.profile-details p {
+  margin: 0;
+}
+
+table.tunables td,
+table.tunables th {
+  padding: 4px 8px;
+  white-space: normal;
+}

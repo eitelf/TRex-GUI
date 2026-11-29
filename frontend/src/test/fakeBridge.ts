@@ -2,7 +2,14 @@
 // WebSocket. Components and the real api client run unchanged on top of it.
 import { vi } from "vitest";
 
-import type { PortInfo, PortStats, ServerInfo, StatsSnapshot, TrexEvent } from "../api/types";
+import type {
+  PortInfo,
+  PortStats,
+  ProfileCatalog,
+  ServerInfo,
+  StatsSnapshot,
+  TrexEvent,
+} from "../api/types";
 
 export interface Call {
   method: string;
@@ -62,6 +69,7 @@ export function installFakeBridge(opts: { connected?: boolean; ports?: PortInfo[
     connected: opts.connected ?? false,
     ports: opts.ports ?? [port(0), port(1)],
     events: [] as TrexEvent[],
+    catalog: CATALOG as ProfileCatalog,
   };
   const calls: Call[] = [];
   const handlers = new Map<string, Handler>();
@@ -84,6 +92,7 @@ export function installFakeBridge(opts: { connected?: boolean; ports?: PortInfo[
     },
     "GET /ports": () => ({ json: state.ports }),
     "GET /events": () => ({ json: state.events }),
+    "GET /profiles": () => ({ json: state.catalog }),
     "POST /events/clear": () => {
       state.events = [];
     },
@@ -183,3 +192,52 @@ export function event(seq: number, over: Partial<TrexEvent> = {}): TrexEvent {
     ...over,
   };
 }
+
+export const CATALOG: ProfileCatalog = {
+  sources: [
+    { label: "TRex examples", path: "/opt/trex/stl", count: 3, error: null },
+    { label: "Custom: /profiles", path: "/profiles", count: 1, error: null },
+  ],
+  profiles: [
+    {
+      path: "/opt/trex/stl/udp_1pkt_simple.py",
+      name: "udp_1pkt_simple.py",
+      folder: "",
+      source: "TRex examples",
+      kind: "py",
+      description: null,
+      tunables: [],
+    },
+    {
+      path: "/opt/trex/stl/bench.py",
+      name: "bench.py",
+      folder: "",
+      source: "TRex examples",
+      kind: "py",
+      description: "Benchmark profile with selectable field engine",
+      tunables: [
+        { name: "size", default: "64", type: "int", choices: null, required: false, help: "packet size" },
+        { name: "vm", default: null, type: "str", choices: ["var1", "var2"], required: false, help: null },
+        { name: "src", default: null, type: null, choices: null, required: true, help: "source IP" },
+      ],
+    },
+    {
+      path: "/opt/trex/stl/hlt/hlt_udp_ports.py",
+      name: "hlt/hlt_udp_ports.py",
+      folder: "hlt",
+      source: "TRex examples",
+      kind: "py",
+      description: "HLT UDP ports",
+      tunables: [],
+    },
+    {
+      path: "/profiles/my_test.yaml",
+      name: "my_test.yaml",
+      folder: "",
+      source: "Custom: /profiles",
+      kind: "yaml",
+      description: "My own profile",
+      tunables: [],
+    },
+  ],
+};

@@ -31,6 +31,8 @@ code=$(curl -s -o /tmp/connect.json -w '%{http_code}' -H 'Content-Type: applicat
   -d '{"host":"127.0.0.1","sync_port":4599}' http://127.0.0.1/api/session/connect)
 grep -q '"connection_failed"' /tmp/connect.json || fail "TRex client not usable ($code): $(cat /tmp/connect.json)"
 ok "TRex client loads (connect to a closed port -> connection_failed)"
+curl -fsS http://127.0.0.1/api/profiles | grep -q '"name":"udp_1pkt_simple.py"' || fail "TRex examples missing from the profile library"
+ok "profile library lists the TRex examples"
 if [ -n "${TREX_HOST:-}" ]; then
   curl -fsS -H 'Content-Type: application/json' -d "{\"host\":\"$TREX_HOST\",\"sync_timeout\":10}" \
     http://127.0.0.1/api/session/connect | grep -q '"version":"v3' || fail "connect to $TREX_HOST"

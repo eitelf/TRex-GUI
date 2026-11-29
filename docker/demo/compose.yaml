@@ -24,6 +24,8 @@ services:
     environment:
       TREX_GUI_HTTPS: ${TREX_DEMO_HTTPS:-0}
       TREX_GUI_TLS_SAN: ${TREX_DEMO_TLS_SAN:-}
+      # profile library (#15): TRex examples (/opt/trex/stl) are found automatically
+      TREX_GUI_PROFILE_DIRS: /profiles:/opt/trex-gui/profiles
     ports:
       - "${TREX_DEMO_BIND:-127.0.0.1}:${TREX_DEMO_HTTP_PORT:-80}:80"
       - "${TREX_DEMO_BIND:-127.0.0.1}:${TREX_DEMO_HTTPS_PORT:-443}:443"
