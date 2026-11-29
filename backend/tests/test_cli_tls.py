@@ -167,3 +167,22 @@ def test_data_dir_per_os(monkeypatch, tmp_path):
     assert tls.default_data_dir() == tmp_path
     monkeypatch.delenv("TREX_GUI_DATA_DIR")
     assert tls.default_data_dir().name == "trex-gui"
+
+
+def test_self_signed_with_very_long_host_name(tmp_path, monkeypatch):
+    long_fqdn = "runner-" + "x" * 70 + ".example.internal"  # > 64 chars (CN limit)
+    monkeypatch.setattr(tls.socket, "gethostname", lambda: "short-host")
+    monkeypatch.setattr(tls.socket, "getfqdn", lambda: long_fqdn)
+    cert, _ = tls.ensure_self_signed(tmp_path)
+    c = x509.load_pem_x509_certificate(cert.read_bytes())
+    cn = c.subject.get_attributes_for_oid(x509.NameOID.COMMON_NAME)[0].value
+    assert cn == "short-host"
+    dns = c.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+    assert long_fqdn in dns.get_values_for_type(x509.DNSName)  # SAN keeps the full name
+
+
+def test_cn_fallback_when_all_names_too_long(tmp_path, monkeypatch):
+    monkeypatch.setattr(tls, "default_sans", lambda extra=None: ["y" * 80])
+    cert, _ = tls.ensure_self_signed(tmp_path)
+    c = x509.load_pem_x509_certificate(cert.read_bytes())
+    assert c.subject.get_attributes_for_oid(x509.NameOID.COMMON_NAME)[0].value == "trex-gui"

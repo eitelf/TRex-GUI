@@ -68,9 +68,13 @@ def generate_self_signed(cert_path: Path, key_path: Path, names: list[str]) -> N
     from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
     key = ec.generate_private_key(ec.SECP256R1())
+    # X.509 limits the CN to 64 characters (long FQDNs exist, e.g. on macOS CI runners);
+    # browsers only look at the SANs, which have no such limit.
+    preferred = names[3:] + names[:1]
+    cn = next((n for n in preferred if 0 < len(n) <= 64), "trex-gui")
     subject = x509.Name(
         [
-            x509.NameAttribute(NameOID.COMMON_NAME, names[3] if len(names) > 3 else names[0]),
+            x509.NameAttribute(NameOID.COMMON_NAME, cn),
             x509.NameAttribute(NameOID.ORGANIZATION_NAME, "TRex GUI (self-signed)"),
         ]
     )
