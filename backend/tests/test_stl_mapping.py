@@ -146,3 +146,49 @@ def test_translate_error(exc, expected):
     err = translate_error(exc)
     assert type(err) is expected
     assert err.message
+
+
+# --- TCP reachability probe (#5: distinct refused / timeout messages) -----------------
+def _listening_socket():
+    import socket
+
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    s.listen()
+    return s
+
+
+def test_probe_ok():
+    from trex_gui.adapter.stl import probe_tcp
+
+    with _listening_socket() as s:
+        probe_tcp("127.0.0.1", s.getsockname()[1], 2)
+
+
+def test_probe_refused():
+    from trex_gui.adapter.stl import probe_tcp
+
+    with _listening_socket() as s:
+        port = s.getsockname()[1]
+    with pytest.raises(ConnectionFailedError, match="refused"):
+        probe_tcp("127.0.0.1", port, 2)
+
+
+def test_probe_unresolvable():
+    from trex_gui.adapter.stl import probe_tcp
+
+    with pytest.raises(ConnectionFailedError, match="resolve"):
+        probe_tcp("no-such-host.invalid", 4501, 2)
+
+
+def test_probe_timeout(monkeypatch):
+    import socket
+
+    from trex_gui.adapter import stl
+
+    def boom(*a, **k):
+        raise TimeoutError("timed out")
+
+    monkeypatch.setattr(socket, "create_connection", boom)
+    with pytest.raises(ApiTimeoutError, match="no response .* within 5 s"):
+        stl.probe_tcp("10.255.255.1", 4501, 1)

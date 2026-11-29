@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import functools
 import os
+import socket
 import time
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, TypeVar
@@ -176,6 +177,33 @@ def translate_error(exc: Exception) -> TrexGuiError:
     return InvalidStateError(msg) if "state" in low else TrexGuiError(msg)
 
 
+DEFAULT_PROBE_TIMEOUT = 5.0
+MIN_PROBE_TIMEOUT = 5.0
+
+
+def probe_tcp(host: str, port: int, timeout: float) -> None:
+    """Check that the RPC port accepts TCP before handing over to ZMQ. ZMQ connects lazily,
+    so without this a refused port and an unresponsive server would both look like a timeout
+    (issue #5 asks for distinct messages). Plain socket check, not CLI scraping (D-001)."""
+    where = f"{host}:{port}"
+    # Windows retries SYNs to a closed port for ~2 s before reporting "refused"; a shorter
+    # timeout would turn every refusal into a timeout there.
+    timeout = max(timeout, MIN_PROBE_TIMEOUT)
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            pass
+    except socket.gaierror as e:
+        raise ConnectionFailedError(f"cannot resolve host {host!r}: {e.strerror or e}") from e
+    except ConnectionRefusedError as e:
+        raise ConnectionFailedError(
+            f"connection refused by {where}: is TRex running in interactive mode (-i)?"
+        ) from e
+    except TimeoutError as e:  # socket.timeout is an alias of TimeoutError on 3.10+
+        raise ApiTimeoutError(f"no response from {where} within {timeout:g} s") from e
+    except OSError as e:  # unreachable network/host, etc.
+        raise ConnectionFailedError(f"cannot reach {where}: {e.strerror or e}") from e
+
+
 def _translated(fn: Callable[..., T]) -> Callable[..., T]:
     @functools.wraps(fn)
     def wrapper(self: STLAdapter, *args: Any, **kwargs: Any) -> T:
@@ -212,6 +240,7 @@ class STLAdapter(TrexAdapter):
         api = load_stl_api(self._client_path)
         if self._client is not None and self._client.is_connected():
             self.disconnect()
+        probe_tcp(config.host, config.sync_port, config.sync_timeout or DEFAULT_PROBE_TIMEOUT)
         client = api.STLClient(
             username=config.username,
             server=config.host,
@@ -225,10 +254,12 @@ class STLAdapter(TrexAdapter):
             client.connect()
         except Exception as exc:
             err = translate_error(exc)
-            if type(err) in (TrexGuiError, ApiTimeoutError, InvalidStateError):
-                err = ConnectionFailedError(
-                    f"cannot connect to {config.host}:{config.sync_port}: {err.message}"
-                )
+            where = f"{config.host}:{config.sync_port}"
+            if type(err) is ConnectionFailedError and "server response" in err.message.lower():
+                # TCP port is open (probe passed) but the RPC server did not answer in time
+                err = ApiTimeoutError(f"{where} accepted the connection but TRex did not answer")
+            elif type(err) in (TrexGuiError, InvalidStateError):
+                err = ConnectionFailedError(f"cannot connect to {where}: {err.message}")
             raise err from exc
         self._client, self._config = client, config
         return self.get_server_info()
