@@ -29,6 +29,12 @@ silently drifting.
   **Docker** for the test server (D-009).
 - MIT license, user supplies the TRex client "for now" (D-005).
 
+## Deployment (stated 2026-11-29)
+- GUI reachable on **port 80**; **HTTPS on 443 optional**, with a custom certificate or a
+  default self-signed one; port 80 redirects to HTTPS when it's on (D-015).
+- **No login**: trusted lab network.
+- Linux install as a **systemd service** (documented in the README).
+
 ## UI
 - **Theme follows the OS setting by default** (`prefers-color-scheme`), with a manual
   light/dark override (confirmed 2026-11-29).

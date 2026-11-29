@@ -7,6 +7,7 @@ from .base import TrexAdapter
 from .errors import (
     ApiTimeoutError,
     ApiVersionMismatchError,
+    ClientNotFoundError,
     ConnectionFailedError,
     InvalidProfileError,
     InvalidStateError,
@@ -36,6 +37,7 @@ from .models import (
 __all__ = [
     "ApiTimeoutError",
     "ApiVersionMismatchError",
+    "ClientNotFoundError",
     "ConnectionConfig",
     "ConnectionFailedError",
     "Event",

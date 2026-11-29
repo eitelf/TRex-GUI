@@ -94,6 +94,7 @@ export interface TrexEvent {
 export type ErrorCode =
   | "not_connected"
   | "connection_failed"
+  | "client_not_found"
   | "timeout"
   | "api_version_mismatch"
   | "port_not_acquired"

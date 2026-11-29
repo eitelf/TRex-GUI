@@ -17,6 +17,7 @@ from .base import TrexAdapter
 from .errors import (
     ApiTimeoutError,
     ApiVersionMismatchError,
+    ClientNotFoundError,
     ConnectionFailedError,
     InvalidProfileError,
     InvalidStateError,
@@ -41,7 +42,7 @@ from .models import (
     StartRequest,
     StatsSnapshot,
 )
-from .trex_loader import load_stl_api
+from .trex_loader import TrexClientNotFoundError, load_stl_api
 
 T = TypeVar("T")
 
@@ -307,7 +308,10 @@ class STLAdapter(TrexAdapter):
     # --- connection -------------------------------------------------------------------
     @_translated
     def connect(self, config: ConnectionConfig) -> ServerInfo:
-        api = load_stl_api(self._client_path)
+        try:
+            api = load_stl_api(self._client_path)
+        except TrexClientNotFoundError as e:
+            raise ClientNotFoundError(str(e)) from e
         if self._client is not None and self._client.is_connected():
             self.disconnect()
         probe_tcp(config.host, config.sync_port, config.sync_timeout or DEFAULT_PROBE_TIMEOUT)

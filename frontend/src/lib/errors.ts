@@ -12,6 +12,10 @@ const EXPLAIN: Partial<Record<ApiError["code"], { title: string; hint: string }>
     title: "Connection refused or host unreachable",
     hint: "Check the host name and RPC port, and that TRex is running in interactive mode (-i).",
   },
+  client_not_found: {
+    title: "TRex Python client not found",
+    hint: "Set TREX_CLIENT_PATH (or --client-path) on the machine running trex-gui to a TRex release directory, then restart it.",
+  },
   timeout: {
     title: "TRex did not respond in time",
     hint: "The host is reachable but the server did not answer. It may be starting up or overloaded; try again or raise the timeout.",

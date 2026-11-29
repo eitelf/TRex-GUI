@@ -251,3 +251,14 @@ def test_map_pgid_stats_empty():
 
     s = map_pgid_stats({})
     assert s.flow == [] and s.latency == []
+
+
+def test_connect_without_client_is_typed_error(monkeypatch, tmp_path):
+    from trex_gui.adapter import ClientNotFoundError, ConnectionConfig
+    from trex_gui.adapter.stl import STLAdapter
+
+    monkeypatch.delenv("TREX_CLIENT_PATH", raising=False)
+    with pytest.raises(ClientNotFoundError, match="TREX_CLIENT_PATH"):
+        STLAdapter().connect(ConnectionConfig())
+    with pytest.raises(ClientNotFoundError, match="no TRex client"):
+        STLAdapter(client_path=tmp_path).connect(ConnectionConfig())

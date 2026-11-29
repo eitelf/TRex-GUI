@@ -43,6 +43,7 @@ log = logging.getLogger("trex_gui.bridge")
 HTTP_STATUS = {
     "not_connected": 409,
     "connection_failed": 502,
+    "client_not_found": 503,
     "timeout": 504,
     "api_version_mismatch": 502,
     "port_not_acquired": 409,

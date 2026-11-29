@@ -17,7 +17,7 @@ export default defineConfig({
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: {
-    command: `"${PYTHON}" -m trex_gui --no-browser --port ${PORT} --static-dir dist`,
+    command: `"${PYTHON}" -m trex_gui --no-browser --host 127.0.0.1 --port ${PORT} --static-dir dist`,
     url: `http://127.0.0.1:${PORT}/api/health`,
     reuseExistingServer: !process.env.CI,
     timeout: 60_000,

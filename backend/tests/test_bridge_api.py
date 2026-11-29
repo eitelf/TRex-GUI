@@ -8,7 +8,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from trex_gui.adapter import FakeTrexAdapter
-from trex_gui.cli import build_settings, parse_args
 from trex_gui.service.api import BridgeSettings, create_app, is_loopback
 
 
@@ -151,15 +150,6 @@ def test_token_required_when_configured(fake):
 )
 def test_is_loopback(host, loop):
     assert is_loopback(host) is loop
-
-
-def test_cli_defaults_to_loopback_and_refuses_remote_without_flag():
-    args = parse_args([])
-    assert args.host == "127.0.0.1"
-    with pytest.raises(SystemExit):
-        build_settings(parse_args(["--host", "0.0.0.0"]))
-    s = build_settings(parse_args(["--host", "0.0.0.0", "--allow-remote"]))
-    assert s.token  # auto-generated token for remote mode
 
 
 def test_websocket_pushes_pgids(client):

@@ -84,7 +84,7 @@ Status values: `Accepted` · `Proposed` (awaiting user confirmation) · `Superse
   - *Browser → ZMQ directly:* impossible (browsers can't open ZMQ sockets).
 
 ## D-007 — Bridge binds to localhost by default
-- **Date:** 2026-11-29 · **Status:** Accepted (default; no objection 2026-11-29)
+- **Date:** 2026-11-29 · **Status:** Superseded by D-015 (2026-11-29)
 - **Decision:** The bridge listens on `127.0.0.1` only by default; binding to other
   interfaces needs an explicit flag plus a token, because it can start real traffic on
   production lab equipment.
@@ -234,3 +234,42 @@ Status values: `Accepted` · `Proposed` (awaiting user confirmation) · `Superse
   (bridge unreachable, validation) as `ui` events. Clear uses a `seq` high-water mark plus
   clearing the bridge history. Event times are the client's receive time (TRex's own `ts` is
   also client-side and only to the second).
+
+## D-015 — Serve on port 80, optional HTTPS on 443, no login (trusted lab)
+- **Date:** 2026-11-29 · **Status:** Accepted (user) · **Supersedes D-007**
+- **Decision (user):** the GUI is reachable from the network: by default it listens on
+  `0.0.0.0:80` (HTTP). HTTPS on `443` is optional; it uses a custom certificate
+  (`--tls-cert/--tls-key`) or, by default, a self-signed certificate generated on first
+  start. When HTTPS is on, port 80 only redirects to HTTPS. There is **no login**: the GUI is
+  meant for a trusted lab network.
+- **Accepted risk:** anyone who can reach the host can control TRex (start traffic, take
+  ports) and load `.py` profiles that already exist on the GUI host, which execute there
+  (D-011). Mitigations are left to the deployment: firewall or VLAN, or `--host 127.0.0.1`.
+  The optional `--token` stays available for scripted API clients; the web UI doesn't send
+  one yet.
+- **Privileged ports:** Linux needs root or `CAP_NET_BIND_SERVICE` for ports below 1024. The
+  documented Linux install is a systemd service running as an unprivileged `trex-gui` user
+  with `AmbientCapabilities=CAP_NET_BIND_SERVICE` (user choice). The CLI checks the bind
+  before starting and explains the options if it fails. macOS (10.14+) and Windows need no
+  special rights.
+- **Self-signed certificate:** ECDSA P-256, SANs for localhost, 127.0.0.1, ::1 and the host
+  name/FQDN (plus `--tls-san` extras), valid 3 years and regenerated when it's within 30 days
+  of expiry. It's stored in the data directory: `--data-dir`, `$TREX_GUI_DATA_DIR`, systemd's
+  `$STATE_DIRECTORY` (`/var/lib/trex-gui`), or the per-user data directory. Uses the
+  `cryptography` package (wheels for all OSes); the key file is mode 0600.
+- **Configuration:** every CLI option has a `TREX_GUI_*` environment variable, so the systemd
+  unit reads `/etc/trex-gui/trex-gui.env`.
+- **Rejected:** a reverse proxy (nginx/caddy) as the only way to get 80/443 (more moving
+  parts for a lab tool; it's still possible); running as root (unnecessary with the
+  capability); a login token (user chose a trusted lab).
+- **Update 2026-11-29:** a missing or invalid `TREX_CLIENT_PATH` now returns the typed
+  `client_not_found` error (HTTP 503, with a UI hint) instead of a generic 500. Found while
+  writing the Linux install verification.
+- **Install note:** `pip install --prefer-binary` everywhere in the docs. Windows ARM64 may
+  otherwise try to build a newest `cryptography` release from source (Rust); 46.x ships a
+  `win_arm64` wheel.
+- **Verification:** `scripts/readme_linux_steps.py` extracts the README's Linux steps 1–6 and CI
+  job `linux-install` runs them on an Ubuntu runner with systemd. `deploy/linux/verify-install.sh`
+  then checks the service user, the capabilities (only CAP_NET_BIND_SERVICE), HTTP on 80,
+  HTTPS on 443, the 308 redirect, and the self-signed and custom certificates. This stops the
+  README from drifting.

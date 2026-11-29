@@ -2,7 +2,8 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
-// The bridge (backend) serves the built UI in production. In dev, Vite proxies /api to it.
+// The bridge serves the built UI in production. In dev, Vite proxies /api to a bridge
+// started with e.g. `trex-gui --demo --host 127.0.0.1 --port 8765 --no-browser`.
 const BRIDGE = process.env.TREX_GUI_BRIDGE ?? "http://127.0.0.1:8765";
 
 export default defineConfig({

@@ -43,3 +43,9 @@ class InvalidProfileError(TrexGuiError):
 
 class InvalidStateError(TrexGuiError):
     code = "invalid_state"
+
+
+class ClientNotFoundError(TrexGuiError):
+    """The official TRex Python client could not be located/imported (TREX_CLIENT_PATH)."""
+
+    code = "client_not_found"
