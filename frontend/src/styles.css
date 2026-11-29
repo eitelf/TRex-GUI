@@ -713,3 +713,66 @@ table.tunables th {
   padding: 4px 8px;
   white-space: normal;
 }
+
+/* --- pages and navigation (#17) ------------------------------------------------------ */
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+
+.tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 6px;
+  color: var(--muted);
+  text-decoration: none;
+  font-weight: 500;
+}
+
+.tab:hover {
+  color: var(--text);
+  background: var(--surface-2);
+}
+
+.tab[aria-current="page"] {
+  color: var(--accent);
+  background: var(--selected);
+}
+
+.tab .count {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--bad);
+  color: #fff;
+  font-size: 11px;
+  text-align: center;
+}
+
+.content:focus {
+  outline: none;
+}
+
+.stop-all {
+  white-space: nowrap;
+}
+
+a {
+  color: var(--accent);
+}
+
+@media (max-width: 640px) {
+  .topbar {
+    gap: 8px;
+  }
+  .tabs {
+    order: 10;
+    width: 100%;
+  }
+  .theme-picker {
+    margin-left: 0;
+  }
+}

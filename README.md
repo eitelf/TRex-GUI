@@ -129,6 +129,16 @@ reused. It covers localhost, 127.0.0.1, ::1 and the host name; add more names wi
 trex-gui --tls-cert /path/fullchain.pem --tls-key /path/privkey.pem
 ```
 
+**Pages:** the UI has four pages: **Server** (connect, server info), **Traffic** (ports,
+profile library, start/stop), **Telemetry** (rates, charts, per-port and pg_id statistics) and
+**Logs** (events and errors). Bookmark them as `http://<host>/#/traffic` etc.
+
+**Stopping traffic:** the red **Stop traffic** button in the header is active on every page
+whenever any port on the TRex server is sending, whoever started it (this GUI, the TRex
+console, another GUI or a script). TRex only lets a port's owner stop it, so for traffic
+started elsewhere the GUI asks first, then takes those ports over, stops them and releases
+them again (D-018).
+
 **Profile library:** the Traffic panel lists TRex's bundled example profiles (`stl/` of the
 TRex release in `TREX_CLIENT_PATH`: 113 in v3.08), plus your own folders from
 `--profile-dir`. You can search, see each profile's description and tunables, and insert

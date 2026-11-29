@@ -349,3 +349,26 @@ Status values: `Accepted` · `Proposed` (awaiting user confirmation) · `Superse
   The loader registers a minimal `cgi` shim when it's missing. All examples then compile on
   3.14 (checked in a `python:3.14` container). The `trex-client` CI job now runs on Python
   3.10 and 3.14 on all three OSes.
+
+## D-018 — Stop any running traffic; UI split into pages (#16, #17)
+- **Date:** 2026-11-29 · **Status:** Accepted (user requests)
+- **Stop (#16), verified on TRex v3.08:** a session sees other clients' ports (state and
+  owner), but TRex accepts `stop` only from the owner (`must be acquired`, now mapped to
+  `port_not_acquired`). So `stop(ports, force=True)` takes over the ports this session doesn't
+  own (force-acquire), stops all of them, and **releases the taken-over ports again**. They
+  end up unowned, so nobody stays blocked by the GUI, and the previous owner can re-acquire.
+  The UI enables Stop whenever any port on the server is transmitting or paused, whatever the
+  ownership or selection. There's a global **"■ Stop traffic (n ports)"** button in the header
+  on every page, and the Traffic page Stop works on the selected running ports. A takeover
+  needs a confirmation naming the owners (same safety level as force acquire).
+- **Known limitation:** TRex only shares stream lists with a port's owner, so a foreign
+  running port shows "?" streams instead of a wrong 0.
+- **Pages (#17):** Server (connection, server info), Traffic (ports, profile library,
+  transmit), Telemetry, Logs. Hash routes (`#/server` …) via `useSyncExternalStore`. They need
+  no server rewrites (static serving, any path or port), and bookmarks, reload and back/forward
+  work. Live data (WebSocket, chart history, events) stays in `App`, so switching pages loses
+  nothing. Only page-local view state (e.g. chart pause, filters) resets. Focus moves to the
+  main region on page change, `aria-current` marks the tab, the document title names the page,
+  and the Logs tab shows the error count. Pages that need a connection link to Server.
+  Rejected: react-router (a dependency for 4 static routes); path-based routes (they'd need
+  SPA rewrites in the bridge and any proxy).

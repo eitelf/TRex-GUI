@@ -6,7 +6,10 @@ import App from "../App";
 import { apiError, installFakeBridge } from "../test/fakeBridge";
 
 describe("connection manager (#5)", () => {
-  beforeEach(() => localStorage.clear());
+  beforeEach(() => {
+    localStorage.clear();
+    window.location.hash = "#/server";
+  });
   afterEach(() => vi.unstubAllGlobals());
 
   it("has host, ports (4501/4500), username and timeout fields with defaults", () => {

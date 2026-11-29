@@ -17,7 +17,10 @@ async function renderConnected() {
 }
 
 describe("profile library (#15)", () => {
-  beforeEach(() => localStorage.clear());
+  beforeEach(() => {
+    localStorage.clear();
+    window.location.hash = "#/traffic";
+  });
   afterEach(() => vi.unstubAllGlobals());
 
   it("lists TRex examples and custom profiles grouped by source and folder", async () => {

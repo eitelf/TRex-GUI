@@ -65,7 +65,7 @@ export const api = {
   loadProfile: (req: ProfileRequest) => post("/traffic/profile", req),
   removeStreams: (ports: number[]) => post("/traffic/remove-streams", { ports }),
   start: (req: StartRequest) => post("/traffic/start", req),
-  stop: (ports: number[]) => post("/traffic/stop", { ports }),
+  stop: (ports: number[], force = false) => post("/traffic/stop", { ports, force }),
   pause: (ports: number[]) => post("/traffic/pause", { ports }),
   resume: (ports: number[]) => post("/traffic/resume", { ports }),
   update: (ports: number[], mult: string, force = false) =>

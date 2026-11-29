@@ -20,17 +20,21 @@ async function renderWith(ports: PortInfo[]) {
 const button = (name: string) => screen.getByRole("button", { name });
 
 describe("STL traffic control (#7)", () => {
-  beforeEach(() => localStorage.clear());
+  beforeEach(() => {
+    localStorage.clear();
+    window.location.hash = "#/traffic";
+  });
   afterEach(() => vi.unstubAllGlobals());
 
   it("disables traffic actions when the selected ports are not acquired", async () => {
     await renderWith([port(0, { stream_count: 1 }), port(1)]);
     fireEvent.change(screen.getByLabelText(/Profile file/), { target: { value: "/p/udp.py" } });
+    expect(button("Stop")).toBeDisabled(); // nothing is transmitting (Stop needs no ownership, #16)
+    expect(button("Stop")).toHaveAttribute("title", "No selected port is transmitting");
     for (const name of [
       "Load profile",
       "Remove all streams",
       "Start",
-      "Stop",
       "Pause",
       "Resume",
       "Update rate",

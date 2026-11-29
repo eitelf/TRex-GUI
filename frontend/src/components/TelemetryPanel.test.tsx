@@ -18,7 +18,10 @@ async function renderLive() {
 const chart = (name: RegExp) => screen.getByRole("img", { name });
 
 describe("telemetry dashboard (#9)", () => {
-  beforeEach(() => localStorage.clear());
+  beforeEach(() => {
+    localStorage.clear();
+    window.location.hash = "#/telemetry";
+  });
   afterEach(() => vi.unstubAllGlobals());
 
   it("waits for the first sample, then shows global tiles and per-port counters", async () => {

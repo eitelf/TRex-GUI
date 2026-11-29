@@ -124,6 +124,8 @@ export function ProfileLibrary({ selectedPath, onPick, onInsertTunables }: Props
             if (p) onPick(p);
           }}
         >
+          {/* keeps the list unselected (instead of highlighting the first entry) */}
+          <option value="" hidden disabled />
           {groups.map(([label, items]) => (
             <optgroup key={label} label={label}>
               {items.map((p) => (

@@ -120,7 +120,15 @@ export function PortsPanel(props: Props) {
                   </span>
                 </td>
                 <td>{p.service_mode ? "On" : "Off"}</td>
-                <td data-testid={`streams-${p.port_id}`}>{p.stream_count}</td>
+                <td data-testid={`streams-${p.port_id}`}>
+                  {!p.acquired && p.stream_count === 0 && p.state !== "idle" ? (
+                    <span title="Owned by another session: TRex only shares stream details with the port owner">
+                      ?
+                    </span>
+                  ) : (
+                    p.stream_count
+                  )}
+                </td>
               </tr>
             ))}
             {ports.length === 0 && (

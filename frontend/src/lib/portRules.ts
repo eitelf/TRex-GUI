@@ -20,6 +20,8 @@ const ACTIVE = new Set(["transmitting", "paused"]);
 export function allowed(action: Action, selected: PortInfo[], force = false): boolean {
   if (selected.length === 0) return false;
   if (action === "acquire") return selected.some((p) => !p.acquired);
+  // Stop works on any running port, whoever owns it (#16: takeover after confirmation)
+  if (action === "stop") return selected.some((p) => ACTIVE.has(p.state));
   const owned = selected.every((p) => p.acquired);
   if (!owned) return false; // every other action needs all selected ports acquired
   switch (action) {
@@ -34,8 +36,6 @@ export function allowed(action: Action, selected: PortInfo[], force = false): bo
       return selected.every(
         (p) => p.stream_count > 0 && (force || !ACTIVE.has(p.state)),
       );
-    case "stop":
-      return selected.some((p) => ACTIVE.has(p.state));
     case "pause":
       return selected.every((p) => p.state === "transmitting");
     case "resume":
@@ -48,6 +48,7 @@ export function allowed(action: Action, selected: PortInfo[], force = false): bo
 export function reason(action: Action, selected: PortInfo[]): string | undefined {
   if (allowed(action, selected)) return undefined;
   if (selected.length === 0) return "Select one or more ports";
+  if (action === "stop") return "No selected port is transmitting";
   if (action !== "acquire" && !selected.every((p) => p.acquired))
     return "All selected ports must be acquired";
   return "Not possible in the current port state";

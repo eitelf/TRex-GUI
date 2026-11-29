@@ -14,7 +14,10 @@ async function renderConnected(ports = [port(0), port(1, { owner: "bob" })]) {
 }
 
 describe("ports view (#6)", () => {
-  beforeEach(() => localStorage.clear());
+  beforeEach(() => {
+    localStorage.clear();
+    window.location.hash = "#/traffic";
+  });
   afterEach(() => vi.unstubAllGlobals());
 
   it("shows id, driver, speed, link, owner, state, service mode and streams", async () => {
@@ -93,5 +96,17 @@ describe("ports view (#6)", () => {
     );
     expect(screen.getByTestId("state-0")).toHaveTextContent("Paused");
     expect(screen.getByTestId("streams-0")).toHaveTextContent("1");
+  });
+});
+
+describe("ports owned elsewhere (#16)", () => {
+  beforeEach(() => {
+    window.location.hash = "#/traffic";
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("shows an unknown stream count instead of 0 for foreign running ports", async () => {
+    await renderConnected([port(0, { owner: "console", state: "transmitting", stream_count: 0 })]);
+    expect(screen.getByTestId("streams-0")).toHaveTextContent("?");
   });
 });

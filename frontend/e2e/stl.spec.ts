@@ -1,7 +1,8 @@
-// Issues #5, #6, #7 end to end against a real TRex server (Docker test image in CI).
+// Issues #5–#7, #9, #10, #15–#17 end to end against a real TRex server (Docker test image in CI).
 import { expect, test, type Page } from "@playwright/test";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 
 const HOST = process.env.E2E_TREX_HOST;
 const PROFILE = path.resolve(
@@ -23,12 +24,18 @@ const youTags = (page: Page) =>
 
 /** Open the app disconnected (an earlier failed test may have left the bridge connected). */
 async function openFresh(page: Page) {
-  await page.goto("/");
+  await page.goto("/#/server");
   const connect = page.getByRole("button", { name: "Connect" });
   const disconnect = page.getByRole("button", { name: "Disconnect" });
   await expect(connect.or(disconnect)).toBeVisible();
   if (await disconnect.isVisible()) await disconnect.click();
   await expect(connect).toBeVisible();
+}
+
+/** Switch pages through the main navigation (#17). */
+async function openPage(page: Page, name: "Server" | "Traffic" | "Telemetry" | "Logs") {
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: new RegExp(`^${name}`) }).click();
+  await expect(page).toHaveURL(new RegExp(`#/${name.toLowerCase()}$`));
 }
 
 test("refused connection shows a distinct error (#5)", async ({ page }) => {
@@ -38,6 +45,7 @@ test("refused connection shows a distinct error (#5)", async ({ page }) => {
   await page.getByRole("button", { name: "Connect" }).click();
   await expect(page.getByRole("alert")).toContainText("Connection refused or host unreachable");
   // the bridge records the failed attempt in the event log (#10)
+  await openPage(page, "Logs");
   const log = page.getByRole("table", { name: "Events" });
   await expect(log).toContainText("connection refused");
   await expect(log).toContainText("API");
@@ -51,6 +59,7 @@ test("connect, acquire, load, transmit, control and release (#5 #6 #7)", async (
   await page.getByLabel("Timeout (s)").fill("10"); // slack for TRex under emulation
   await page.getByRole("button", { name: "Connect" }).click();
   await expect(page.getByTestId("server-version")).toHaveText(/^v3\./);
+  await openPage(page, "Traffic");
 
   // ports view: force-acquire both ports (a previous run may have left an owner)
   await expect(page.getByRole("table", { name: "Port list" }).getByRole("row")).toHaveCount(3);
@@ -92,6 +101,7 @@ test("connect, acquire, load, transmit, control and release (#5 #6 #7)", async (
 
   await page.emulateMedia({ colorScheme: "dark" }); // theme follows the OS (#5)
   await shot(page, "released-dark");
+  await openPage(page, "Server");
   await page.getByRole("button", { name: "Disconnect" }).click();
   await expect(page.getByRole("button", { name: "Connect" })).toBeVisible();
 });
@@ -108,6 +118,7 @@ test("live telemetry, pg_id latency and event log (#9 #10)", async ({ page }) =>
   await page.getByLabel("Timeout (s)").fill("10");
   await page.getByRole("button", { name: "Connect" }).click();
   await expect(page.getByTestId("server-version")).toHaveText(/^v3\./);
+  await openPage(page, "Traffic");
 
   await page.getByRole("button", { name: "Force acquire…" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Force acquire" }).click();
@@ -122,6 +133,7 @@ test("live telemetry, pg_id latency and event log (#9 #10)", async ({ page }) =>
   await page.getByRole("button", { name: "Start", exact: true }).click();
 
   // charts and counters update live (#9)
+  await openPage(page, "Telemetry");
   const pps = page.getByRole("img", { name: /^Packet rate/ });
   await expect(pps).toHaveAccessibleName(/TX [1-9][\d.]* (k?)pps/);
   await expect(page.getByTestId("opackets-0")).not.toHaveText("0");
@@ -147,7 +159,9 @@ test("live telemetry, pg_id latency and event log (#9 #10)", async ({ page }) =>
   await shot(page, "telemetry");
 
   // the duration elapses -> TRex sends an async event that reaches the log (#10)
+  await openPage(page, "Traffic");
   await expect(page.getByTestId("state-0")).toHaveText("Streams loaded", { timeout: 60_000 });
+  await openPage(page, "Logs");
   const log = page.getByRole("table", { name: "Events" });
   await expect(log.getByText("TRex server").first()).toBeVisible({ timeout: 30_000 });
   await page.getByLabel("Filter events").fill("zzz-no-match");
@@ -158,9 +172,11 @@ test("live telemetry, pg_id latency and event log (#9 #10)", async ({ page }) =>
   await page.getByRole("button", { name: "Clear", exact: true }).click();
   await expect(page.getByText("No events yet.")).toBeVisible();
 
+  await openPage(page, "Traffic");
   await page.getByRole("button", { name: "Remove all streams" }).click();
   await page.getByLabel("Select all ports").check();
   await page.getByRole("button", { name: "Release" }).click();
+  await openPage(page, "Server");
   await page.getByRole("button", { name: "Disconnect" }).click();
 });
 
@@ -171,6 +187,7 @@ test("profile library: pick and run TRex example profiles (#15)", async ({ page 
   await page.getByLabel("Timeout (s)").fill("10");
   await page.getByRole("button", { name: "Connect" }).click();
   await expect(page.getByTestId("server-version")).toHaveText(/^v3\./);
+  await openPage(page, "Traffic");
   await page.getByRole("button", { name: "Force acquire…" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Force acquire" }).click();
   await expect(youTags(page)).toHaveCount(2);
@@ -188,7 +205,9 @@ test("profile library: pick and run TRex example profiles (#15)", async ({ page 
   await page.getByLabel("Multiplier").fill("100pps");
   await page.getByRole("button", { name: "Start", exact: true }).click();
   await expect(state(page, 0)).toHaveText("Transmitting");
+  await openPage(page, "Telemetry");
   await expect(page.getByTestId("opackets-0")).not.toHaveText("0");
+  await openPage(page, "Traffic");
   await page.getByRole("button", { name: "Stop", exact: true }).click();
   await expect(state(page, 0)).toHaveText("Streams loaded");
   await page.getByRole("button", { name: "Remove all streams" }).click();
@@ -200,5 +219,57 @@ test("profile library: pick and run TRex example profiles (#15)", async ({ page 
   await page.getByRole("button", { name: "Remove all streams" }).click();
   await page.getByLabel("Select all ports").check();
   await page.getByRole("button", { name: "Release" }).click();
+  await openPage(page, "Server");
   await page.getByRole("button", { name: "Disconnect" }).click();
+});
+
+test("Stop works on traffic started elsewhere, on every page (#16)", async ({ page }) => {
+  // another TRex client (not this GUI) starts traffic on port 0 and keeps owning it
+  const out = execFileSync(
+    process.env.E2E_PYTHON ?? "python",
+    [path.resolve(path.dirname(fileURLToPath(import.meta.url)), "helpers/foreign_traffic.py"), HOST!],
+    { encoding: "utf-8", env: process.env },
+  );
+  expect(out).toContain("started foreign traffic");
+
+  await openFresh(page);
+  await page.getByLabel("Host").fill(HOST!);
+  await page.getByLabel("Username").fill("e2e");
+  await page.getByLabel("Timeout (s)").fill("10");
+  await page.getByRole("button", { name: "Connect" }).click();
+  await expect(page.getByTestId("server-version")).toHaveText(/^v3\./);
+
+  const stopAll = page.getByRole("button", { name: /^■ Stop traffic/ });
+  for (const name of ["Telemetry", "Logs", "Server"] as const) {
+    await openPage(page, name);
+    await expect(stopAll).toBeEnabled(); // running traffic, not ours, any page
+  }
+  await openPage(page, "Traffic");
+  await expect(state(page, 0)).toHaveText("Transmitting");
+  await expect(page.getByRole("table", { name: "Port list" })).toContainText("e2e-console");
+  await shot(page, "foreign-traffic");
+
+  await stopAll.click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("Port 0: transmitting, owner e2e-console");
+  await dialog.getByRole("button", { name: "Take over and stop" }).click();
+  await expect(state(page, 0)).toHaveText("Streams loaded");
+  await expect(stopAll).toBeDisabled();
+  await expect(page.getByRole("table", { name: "Port list" })).not.toContainText("e2e-console");
+
+  await openPage(page, "Server");
+  await page.getByRole("button", { name: "Disconnect" }).click();
+});
+
+test("pages fit a phone-width screen (#17)", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const hash of ["#/server", "#/traffic", "#/telemetry", "#/logs"]) {
+    await page.goto(`/${hash}`);
+    await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+    expect(overflow, `horizontal overflow on ${hash}`).toBeLessThanOrEqual(0);
+  }
+  await shot(page, "phone-logs");
 });

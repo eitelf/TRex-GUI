@@ -11,7 +11,10 @@ const rows = () =>
     .slice(1);
 
 describe("event log (#10)", () => {
-  beforeEach(() => localStorage.clear());
+  beforeEach(() => {
+    localStorage.clear();
+    window.location.hash = "#/logs";
+  });
   afterEach(() => vi.unstubAllGlobals());
 
   it("shows bridge history with timestamp, severity, source and message (also when disconnected)", async () => {
@@ -83,9 +86,12 @@ describe("event log (#10)", () => {
     bridge.on("POST /ports/acquire", () => {
       throw new TypeError("Failed to fetch");
     });
+    window.location.hash = "#/traffic";
     render(<App />);
     await screen.findByTestId("state-0");
     fireEvent.click(screen.getByRole("button", { name: "Acquire" }));
+    await screen.findByRole("alert"); // error banner on the Traffic page
+    fireEvent.click(screen.getByRole("link", { name: /Logs/ }));
     await waitFor(() => expect(rows()).toHaveLength(1));
     expect(rows()[0]).toHaveTextContent(/Error.*UI.*Bridge not reachable: Failed to fetch/);
   });
