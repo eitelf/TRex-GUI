@@ -27,7 +27,10 @@ from .models import (
     ConnectionConfig,
     Event,
     EventSeverity,
+    FlowStats,
     GlobalStats,
+    LatencyStats,
+    PgidStats,
     PortInfo,
     PortState,
     PortStats,
@@ -71,6 +74,7 @@ class _Port:
     state: PortState = PortState.IDLE
     service_mode: bool = False
     stream_count: int = 0
+    pgids: bool = False  # profile carries flow (pg_id 7) + latency (pg_id 8) streams
     mult: str = "1"
     tx_pps: float = 0.0
     stop_at: float | None = None
@@ -240,6 +244,7 @@ class FakeTrexAdapter(TrexAdapter):
                 raise InvalidStateError(f"port {p.port_id} is transmitting")
         for p in self._owned(request.ports):
             p.stream_count += 1
+            p.pgids = p.pgids or "pgid" in request.path.lower()
             p.state = PortState.STREAMS
 
     def remove_all_streams(self, ports: Sequence[int]) -> None:
@@ -247,7 +252,7 @@ class FakeTrexAdapter(TrexAdapter):
             if p.state in (PortState.TRANSMITTING, PortState.PAUSED):
                 raise InvalidStateError(f"port {p.port_id} is transmitting")
         for p in self._owned(ports):
-            p.stream_count, p.state = 0, PortState.IDLE
+            p.stream_count, p.state, p.pgids = 0, PortState.IDLE, False
 
     def start(self, request: StartRequest) -> None:
         self._advance()
@@ -356,3 +361,42 @@ class FakeTrexAdapter(TrexAdapter):
     def pop_events(self) -> list[Event]:
         events, self._events = self._events, []
         return events
+
+    def get_pgid_stats(self) -> PgidStats:
+        """Simulated pg_id stats for profiles whose path contains "pgid": each such port
+        sends two equal streams, pg_id 7 (flow stats) and pg_id 8 (latency)."""
+        self._require_connected()
+        self._advance()
+        ports = [p for p in self._ports.values() if p.pgids and p.stream_count]
+        if not ports:
+            return PgidStats(timestamp=time.time())
+        tx = sum(p.counters["opackets"] for p in ports) / 2
+        pps = sum(p.tx_pps for p in ports if p.state is PortState.TRANSMITTING) / 2
+        rx_ratio = 1.0 if all(p.port_id ^ 1 in self._ports for p in ports) else 0.0
+
+        def flow(pg: int) -> FlowStats:
+            return FlowStats(
+                pg_id=pg,
+                tx_pkts=int(tx),
+                rx_pkts=int(tx * rx_ratio),
+                tx_bytes=int(tx) * PKT_SIZE,
+                rx_bytes=int(tx * rx_ratio) * PKT_SIZE,
+                tx_pps=pps,
+                rx_pps=pps * rx_ratio,
+                tx_bps=pps * PKT_SIZE * 8,
+                rx_bps=pps * rx_ratio * PKT_SIZE * 8,
+                tx_bps_l1=pps * (PKT_SIZE + L1_OVERHEAD) * 8,
+                rx_bps_l1=pps * rx_ratio * (PKT_SIZE + L1_OVERHEAD) * 8,
+            )
+
+        rx = int(tx * rx_ratio)
+        latency = LatencyStats(
+            pg_id=8,
+            average=12.5 if rx else 0.0,
+            jitter=1.5 if rx else 0.0,
+            total_min=8.0 if rx else 0.0,
+            total_max=40.0 if rx else 0.0,
+            last_max=20.0 if rx else 0.0,
+            histogram={10: rx * 9 // 10, 20: rx - rx * 9 // 10} if rx else {},
+        )
+        return PgidStats(timestamp=time.time(), flow=[flow(7), flow(8)], latency=[latency])

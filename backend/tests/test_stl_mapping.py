@@ -192,3 +192,62 @@ def test_probe_timeout(monkeypatch):
     monkeypatch.setattr(socket, "create_connection", boom)
     with pytest.raises(ApiTimeoutError, match="no response .* within 5 s"):
         stl.probe_tcp("10.255.255.1", 4501, 1)
+
+
+# --- pg_id stats (#9): sample shape recorded from TRex v3.08 (keys are ints in Python) --
+PGID_RAW = {
+    "ver_id": {7: 0, 8: 1},
+    "latency": {
+        "global": {"old_flow": 0, "bad_hdr": 0},
+        8: {
+            "err_cntrs": {
+                "dropped": 2,
+                "out_of_order": 1,
+                "dup": 0,
+                "seq_too_high": 1,
+                "seq_too_low": 1,
+            },
+            "latency": {
+                "jitter": 728,
+                "average": 644.0,
+                "total_max": 9285,
+                "total_min": 37,
+                "last_max": 2200,
+                "histogram": {"10": 1, "100": 217, "1000": 415, "20": 3},
+            },
+        },
+    },
+    "flow_stats": {
+        "global": {"rx_err": {0: 0, 1: 0}, "tx_err": {0: 0, 1: 3}},
+        7: {
+            "rx_pkts": {0: 0, 1: 2023, "total": 2023},
+            "tx_pkts": {0: 2023, 1: 0, "total": 2023},
+            "tx_bytes": {0: 173978, 1: 0, "total": 173978},
+            "tx_pps": {0: 499.46, 1: 0.0, "total": 499.46},
+            "rx_bps_l1": {0: 0.0, 1: 423880.94, "total": 423880.94},
+        },
+    },
+}
+
+
+def test_map_pgid_stats():
+    from trex_gui.adapter.stl import map_pgid_stats
+
+    s = map_pgid_stats(PGID_RAW)
+    assert [f.pg_id for f in s.flow] == [7]
+    f = s.flow[0]
+    assert (f.tx_pkts, f.rx_pkts, f.tx_bytes) == (2023, 2023, 173978)
+    assert f.tx_pps == pytest.approx(499.46) and f.rx_bps_l1 == pytest.approx(423880.94)
+    assert f.rx_bytes == 0  # missing key -> 0
+    (lat,) = s.latency
+    assert lat.pg_id == 8 and lat.average == 644.0 and lat.total_min == 37
+    assert (lat.dropped, lat.out_of_order, lat.seq_too_high) == (2, 1, 1)
+    assert list(lat.histogram.items()) == [(10, 1), (20, 3), (100, 217), (1000, 415)]
+    assert s.flow_tx_err == 3 and s.latency_old_flow == 0
+
+
+def test_map_pgid_stats_empty():
+    from trex_gui.adapter.stl import map_pgid_stats
+
+    s = map_pgid_stats({})
+    assert s.flow == [] and s.latency == []

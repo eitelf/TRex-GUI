@@ -12,6 +12,7 @@ from collections.abc import Sequence
 from .models import (
     ConnectionConfig,
     Event,
+    PgidStats,
     PortInfo,
     ProfileRequest,
     ServerInfo,
@@ -83,3 +84,7 @@ class TrexAdapter(ABC):
     @abstractmethod
     def pop_events(self) -> list[Event]:
         """Return and clear pending async server events."""
+
+    @abstractmethod
+    def get_pgid_stats(self) -> PgidStats:
+        """Flow/latency statistics for all active packet group ids (empty if none)."""

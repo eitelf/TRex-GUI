@@ -114,5 +114,51 @@ class EventSeverity(str, Enum):
 class Event(BaseModel):
     timestamp: float
     severity: EventSeverity = EventSeverity.INFO
-    source: str = "server"
+    source: str = "server"  # server | local (TRex client) | bridge | api
     message: str
+    seq: int = 0  # assigned by the bridge; unique per bridge process
+
+
+class FlowStats(BaseModel):
+    """Per packet-group-id (pg_id) flow statistics, totals over all ports (#9)."""
+
+    pg_id: int
+    tx_pkts: int = 0
+    rx_pkts: int = 0
+    tx_bytes: int = 0
+    rx_bytes: int = 0
+    tx_pps: float = 0.0
+    rx_pps: float = 0.0
+    tx_bps: float = 0.0
+    rx_bps: float = 0.0
+    tx_bps_l1: float = 0.0
+    rx_bps_l1: float = 0.0
+
+
+class LatencyStats(BaseModel):
+    """Per pg_id latency statistics. Times are in microseconds (#9)."""
+
+    pg_id: int
+    average: float = 0.0
+    jitter: float = 0.0
+    total_min: float = 0.0
+    total_max: float = 0.0
+    last_max: float = 0.0
+    dropped: int = 0
+    out_of_order: int = 0
+    dup: int = 0
+    seq_too_high: int = 0
+    seq_too_low: int = 0
+    histogram: dict[int, int] = Field(
+        default_factory=dict, description="bucket lower bound (usec) -> packet count"
+    )
+
+
+class PgidStats(BaseModel):
+    timestamp: float
+    flow: list[FlowStats] = Field(default_factory=list)
+    latency: list[LatencyStats] = Field(default_factory=list)
+    flow_rx_err: int = 0
+    flow_tx_err: int = 0
+    latency_old_flow: int = 0
+    latency_bad_hdr: int = 0

@@ -183,3 +183,17 @@ def test_parse_mult(mult: str, expected: float):
 def test_parse_mult_invalid():
     with pytest.raises(InvalidStateError):
         parse_mult("fast", 10.0)
+
+
+def test_pgid_stats_only_for_pgid_profiles(trex: FakeTrexAdapter, clock: Clock):
+    trex.acquire([0, 1])
+    trex.load_profile(ProfileRequest(path="udp_1pkt.py", ports=[0]))
+    assert trex.get_pgid_stats().flow == []
+    trex.remove_all_streams([0])
+    trex.load_profile(ProfileRequest(path="udp_pgid.py", ports=[0]))
+    trex.start(StartRequest(ports=[0], mult="2"))
+    clock.t += 10
+    s = trex.get_pgid_stats()
+    assert [f.pg_id for f in s.flow] == [7, 8] and s.latency[0].pg_id == 8
+    assert s.flow[0].tx_pkts == int(2 * BASE_PPS * 10 / 2)
+    assert s.latency[0].average > 0 and sum(s.latency[0].histogram.values()) > 0

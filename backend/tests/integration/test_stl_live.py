@@ -134,3 +134,23 @@ def test_ownership_between_sessions(trex: STLAdapter):
 def test_connection_refused():
     with pytest.raises(ConnectionFailedError):
         STLAdapter().connect(ConnectionConfig(host=SERVER, sync_port=4999, sync_timeout=2))
+
+
+PGID_PROFILE = str(Path(__file__).resolve().parents[1] / "profiles" / "udp_pgid.py")
+
+
+def test_pgid_flow_and_latency_stats(trex: STLAdapter):
+    assert trex.get_pgid_stats().flow == []
+    trex.load_profile(ProfileRequest(path=PGID_PROFILE, ports=[0], tunables={"pps": 500}))
+    trex.start(StartRequest(ports=[0]))
+
+    def ready():
+        s = trex.get_pgid_stats()
+        # total_max is only filled after the first sampling window
+        return s.flow and s.latency and s.latency[0].total_max > 0 and s.flow[0].rx_pkts > 0
+
+    assert wait_until(ready, timeout=60)
+    s = trex.get_pgid_stats()
+    assert {f.pg_id for f in s.flow} == {7, 8}
+    assert s.latency[0].pg_id == 8 and s.latency[0].total_max >= s.latency[0].total_min > 0
+    trex.stop([0])

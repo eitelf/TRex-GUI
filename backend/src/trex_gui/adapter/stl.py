@@ -29,7 +29,10 @@ from .models import (
     ConnectionConfig,
     Event,
     EventSeverity,
+    FlowStats,
     GlobalStats,
+    LatencyStats,
+    PgidStats,
     PortInfo,
     PortState,
     PortStats,
@@ -97,6 +100,73 @@ def map_stats(raw: Mapping[Any, Any], ports: Sequence[int]) -> StatsSnapshot:
         global_=map_global_stats(raw.get("global", {})),
         ports={pid: map_port_stats(pid, raw.get(pid, {})) for pid in ports},
         total=map_port_stats(None, raw.get("total", {})),
+    )
+
+
+def _total(v: Any) -> float:
+    """pg_id flow values are per-port maps {0: x, 1: y, 'total': z} (TRex v3.08)."""
+    if isinstance(v, Mapping):
+        if "total" in v:
+            return float(v["total"] or 0)
+        return float(sum(x or 0 for x in v.values()))
+    return float(v or 0)
+
+
+def _pgid_items(d: Mapping[Any, Any]) -> list[tuple[int, Mapping[str, Any]]]:
+    out = []
+    for k, v in d.items():
+        try:
+            out.append((int(k), v))
+        except (TypeError, ValueError):
+            continue  # 'global' and friends
+    return sorted(out)
+
+
+def map_pgid_stats(raw: Mapping[str, Any]) -> PgidStats:
+    flow_raw = raw.get("flow_stats") or {}
+    lat_raw = raw.get("latency") or {}
+    flow = [
+        FlowStats(
+            pg_id=pg,
+            **{
+                k: (int if k.endswith(("pkts", "bytes")) else float)(_total(d.get(k)))
+                for k in FlowStats.model_fields
+                if k != "pg_id"
+            },
+        )
+        for pg, d in _pgid_items(flow_raw)
+    ]
+    latency = []
+    for pg, d in _pgid_items(lat_raw):
+        lat = d.get("latency") or {}
+        err = d.get("err_cntrs") or {}
+        hist = {int(float(b)): int(n) for b, n in (lat.get("histogram") or {}).items()}
+        latency.append(
+            LatencyStats(
+                pg_id=pg,
+                average=float(_num(lat, "average")),
+                jitter=float(_num(lat, "jitter")),
+                total_min=float(_num(lat, "total_min")),
+                total_max=float(_num(lat, "total_max")),
+                last_max=float(_num(lat, "last_max")),
+                dropped=int(_num(err, "dropped")),
+                out_of_order=int(_num(err, "out_of_order")),
+                dup=int(_num(err, "dup")),
+                seq_too_high=int(_num(err, "seq_too_high")),
+                seq_too_low=int(_num(err, "seq_too_low")),
+                histogram=dict(sorted(hist.items())),
+            )
+        )
+    fg = flow_raw.get("global") or {}
+    lg = lat_raw.get("global") or {}
+    return PgidStats(
+        timestamp=time.time(),
+        flow=flow,
+        latency=latency,
+        flow_rx_err=int(_total(fg.get("rx_err"))),
+        flow_tx_err=int(_total(fg.get("tx_err"))),
+        latency_old_flow=int(_num(lg, "old_flow")),
+        latency_bad_hdr=int(_num(lg, "bad_hdr")),
     )
 
 
@@ -406,3 +476,12 @@ class STLAdapter(TrexAdapter):
                 break
             events.append(map_event(ev))
         return events
+
+    @_translated
+    def get_pgid_stats(self) -> PgidStats:
+        c = self._c()
+        active = c.get_active_pgids() or {}
+        ids = sorted({*active.get("flow_stats", []), *active.get("latency", [])})
+        if not ids:
+            return PgidStats(timestamp=time.time())
+        return map_pgid_stats(c.get_pgid_stats(ids[:1024]))
