@@ -36,7 +36,9 @@ Browser UI (React/TS) ──REST/WebSocket──► Bridge (Python/FastAPI)
 cd backend
 python -m venv .venv
 # Windows: .venv\Scripts\activate    macOS/Linux: source .venv/bin/activate
-python -m pip install -e ".[dev,trex]"
+python -m pip install --prefer-binary -e ".[dev,trex]"
+# --prefer-binary: on Windows ARM64 the newest `cryptography` may only exist as source;
+# this picks the newest release that ships a wheel instead of compiling it with Rust.
 python -m pytest              # unit tests; no server needed
 ```
 
@@ -90,6 +92,139 @@ npm run build && npm run e2e
 > load modules twice when the shell's working directory is `c:\...`, and the tests then fail
 > with `Cannot read properties of undefined (reading 'config')`.
 
+## Running the GUI
+
+```sh
+cd frontend && npm ci && npm run build && cd ..   # build the UI once
+trex-gui --demo                                   # simulated TRex, no server needed
+trex-gui --client-path <TRex release dir>         # real TRex; connect from the UI
+```
+
+By default the GUI listens on **all interfaces, port 80** (`http://<host>/`, API docs at
+`/api/docs`). There's **no login**; it's meant for a trusted lab network (D-015). Common
+options (each also settable as an environment variable, see `trex-gui --help`):
+
+| Option | Env variable | Default | Meaning |
+|---|---|---|---|
+| `--host` | `TREX_GUI_HOST` | `0.0.0.0` | bind address (`127.0.0.1` = this machine only, `::` = IPv6) |
+| `--port` | `TREX_GUI_PORT` | `80` | HTTP port; with HTTPS it only redirects (`0` disables it) |
+| `--https` | `TREX_GUI_HTTPS=1` | off | serve the GUI over HTTPS |
+| `--https-port` | `TREX_GUI_HTTPS_PORT` | `443` | HTTPS port |
+| `--tls-cert`, `--tls-key` | `TREX_GUI_TLS_CERT`, `TREX_GUI_TLS_KEY` | self-signed | custom PEM certificate (chain) and key; implies `--https` |
+| `--tls-san` | `TREX_GUI_TLS_SAN` | host names | extra names/IPs for the self-signed certificate |
+| `--data-dir` | `TREX_GUI_DATA_DIR` | per OS | where the self-signed certificate is stored |
+| `--client-path` | `TREX_CLIENT_PATH` | — | TRex release directory (Python client) |
+| `--demo` | `TREX_GUI_DEMO=1` | off | simulated TRex |
+
+**HTTPS:** `trex-gui --https` serves `https://<host>/` and redirects `http://<host>/` to it.
+Without `--tls-cert/--tls-key`, a **self-signed certificate** is generated on first start and
+reused. It covers localhost, 127.0.0.1, ::1 and the host name; add more names with
+`--tls-san`. Browsers show a warning for it once. For a trusted certificate, pass your own:
+
+```sh
+trex-gui --tls-cert /path/fullchain.pem --tls-key /path/privkey.pem
+```
+
+Ports 80/443 need no special rights on Windows and macOS. On Linux, use the systemd service
+below, or pick unprivileged ports for a quick try: `trex-gui --port 8080`.
+
+## Install and run on Linux
+
+Tested on Ubuntu 24.04. Other systemd distributions (Debian 12, RHEL/Rocky 9, …) work the
+same way, with their own package manager. The GUI runs as a **systemd service** under an
+unprivileged `trex-gui` user. It gets only the capability to bind ports 80/443, and it starts
+at boot.
+
+**1. Prerequisites:** Python ≥ 3.10 with venv, git, curl, and Node.js ≥ 20. Node is only
+needed to build the UI; you can also build `frontend/dist` on another machine and copy it.
+
+```sh
+sudo apt update
+sudo apt install -y python3 python3-venv git curl ca-certificates
+# Node.js 22 LTS (the distribution's nodejs package is too old on Ubuntu 22.04/24.04)
+curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
+sudo apt install -y nodejs
+```
+
+**2. TRex Python client.** If TRex runs on this host, use its release directory (e.g.
+`/opt/trex/v3.08`). Otherwise download the release and extract only the client:
+
+```sh
+sudo mkdir -p /opt/trex && cd /opt/trex
+sudo curl -fLO https://trex-tgn.cisco.com/trex/release/v3.08.tar.gz
+sudo tar -xzf v3.08.tar.gz v3.08/automation/trex_control_plane/interactive v3.08/external_libs
+sudo rm v3.08.tar.gz
+```
+
+**3. Service user and code:**
+
+```sh
+sudo useradd --system --home-dir /opt/trex-gui --shell /usr/sbin/nologin trex-gui
+sudo mkdir -p /opt/trex-gui
+sudo git clone https://github.com/eitelf/TRex-GUI.git /opt/trex-gui/src
+```
+
+(The repository is private: git asks for credentials. A GitHub personal access token with
+read access works as the password.)
+
+**4. Build the UI and install the GUI into a virtual environment:**
+
+```sh
+cd /opt/trex-gui/src/frontend
+sudo npm ci && sudo npm run build
+sudo python3 -m venv /opt/trex-gui/venv
+sudo /opt/trex-gui/venv/bin/pip install --prefer-binary "/opt/trex-gui/src/backend[trex]"
+```
+
+**5. Configure:** the defaults are port 80 on all interfaces, the TRex client in
+`/opt/trex/v3.08`, and HTTP only. Edit the file to change them, e.g. to enable HTTPS.
+
+```sh
+sudo install -d -m 755 /etc/trex-gui
+sudo install -m 644 /opt/trex-gui/src/deploy/linux/trex-gui.env /etc/trex-gui/trex-gui.env
+sudoedit /etc/trex-gui/trex-gui.env
+```
+
+**6. Install and start the service:**
+
+```sh
+sudo install -m 644 /opt/trex-gui/src/deploy/linux/trex-gui.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now trex-gui
+systemctl status trex-gui          # should be "active (running)"
+journalctl -u trex-gui -f          # logs (shows the URL and certificate details)
+```
+
+Open `http://<server>/` in a browser. If a firewall is active, allow the ports:
+`sudo ufw allow 80,443/tcp`, or on RHEL `sudo firewall-cmd --permanent --add-service={http,https} && sudo firewall-cmd --reload`.
+
+**HTTPS on 443:** set `TREX_GUI_HTTPS=1` in `/etc/trex-gui/trex-gui.env`, then
+`sudo systemctl restart trex-gui`. The self-signed certificate is created in
+`/var/lib/trex-gui/`. For your own certificate, also set `TREX_GUI_TLS_CERT` and
+`TREX_GUI_TLS_KEY`, and make the key readable by the service:
+`sudo chown root:trex-gui privkey.pem && sudo chmod 640 privkey.pem`.
+
+**Update:**
+
+```sh
+cd /opt/trex-gui/src && sudo git pull
+cd frontend && sudo npm ci && sudo npm run build
+sudo /opt/trex-gui/venv/bin/pip install --prefer-binary "/opt/trex-gui/src/backend[trex]"
+sudo systemctl restart trex-gui
+```
+
+**Run without systemd** (a quick test as your own user): create a venv and install as in
+step 4, then run `.venv/bin/trex-gui --port 8080 --client-path /opt/trex/v3.08`. Port 80
+needs the service, root, or `sudo setcap cap_net_bind_service=+ep "$(readlink -f .venv/bin/python)"`.
+
+**Uninstall:**
+
+```sh
+sudo systemctl disable --now trex-gui
+sudo rm /etc/systemd/system/trex-gui.service && sudo systemctl daemon-reload
+sudo rm -rf /opt/trex-gui /etc/trex-gui /var/lib/trex-gui && sudo userdel trex-gui
+```
+
 ## Contributing
 
 Work is driven by GitHub Issues. Use Conventional Commits with `Refs #n` / `Fixes #n`, and CI
@@ -98,15 +233,3 @@ must be green on all three OSes.
 ## License
 
 MIT. TRex itself is a separate project under its own license.
-
-## Running the GUI
-
-```sh
-cd frontend && npm ci && npm run build && cd ..   # build the UI once
-trex-gui --demo                 # simulated TRex, no server needed
-trex-gui --client-path <TRex release or .trex-client>   # real server; connect from the UI
-```
-
-The bridge listens on `127.0.0.1:8765` by default and serves the UI there, with API docs at
-`/api/docs`. To expose it to other machines, pass `--host 0.0.0.0 --allow-remote`; a bearer
-token is then required (D-007).
