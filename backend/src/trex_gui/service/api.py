@@ -28,6 +28,7 @@ from ..adapter.models import (
     ConnectionConfig,
     Event,
     EventSeverity,
+    PgidStats,
     PortInfo,
     ProfileRequest,
     ServerInfo,
@@ -110,6 +111,19 @@ class Hub:
     def __init__(self, history: int) -> None:
         self.clients: set[WebSocket] = set()
         self.events: deque[Event] = deque(maxlen=history)
+        self._seq = 0
+
+    async def record(self, events: list[Event]) -> None:
+        """Number, store and push events: server async events, poller and API errors (#10).
+        ``seq`` is unique per bridge process, so the UI can de-duplicate history and pushes."""
+        if not events:
+            return
+        for ev in events:
+            self._seq += 1
+            ev.seq = self._seq
+        self.events.extend(events)
+        data = [e.model_dump(mode="json") for e in events]
+        await self.broadcast({"type": "events", "data": data})
 
     async def broadcast(self, message: dict[str, Any]) -> None:
         dead = []
@@ -135,24 +149,15 @@ def create_app(
         try:
             stats: StatsSnapshot = await session.call(session.adapter.get_stats)
             ports: list[PortInfo] = await session.call(session.adapter.get_ports)
+            pgids: PgidStats = await session.call(session.adapter.get_pgid_stats)
             events: list[Event] = await session.call(session.adapter.pop_events)
         except TrexGuiError as e:
-            ev = Event(
-                timestamp=time.time(),
-                severity=EventSeverity.ERROR,
-                source="bridge",
-                message=e.message,
-            )
-            hub.events.append(ev)
-            await hub.broadcast({"type": "events", "data": [ev.model_dump(mode="json")]})
+            await hub.record([_error_event("bridge", e.message)])
             return
-        hub.events.extend(events)
         await hub.broadcast({"type": "stats", "data": stats.model_dump(mode="json", by_alias=True)})
         await hub.broadcast({"type": "ports", "data": [p.model_dump(mode="json") for p in ports]})
-        if events:
-            await hub.broadcast(
-                {"type": "events", "data": [e.model_dump(mode="json") for e in events]}
-            )
+        await hub.broadcast({"type": "pgids", "data": pgids.model_dump(mode="json")})
+        await hub.record(events)
 
     async def poller() -> None:
         while True:
@@ -204,7 +209,9 @@ def create_app(
         return await call_next(request)
 
     @app.exception_handler(TrexGuiError)
-    async def trex_error(_: Request, exc: TrexGuiError) -> JSONResponse:
+    async def trex_error(request: Request, exc: TrexGuiError) -> JSONResponse:
+        action = request.url.path.removeprefix("/api/")
+        await hub.record([_error_event("api", f"{action}: {exc.message}", exc.code)])
         return JSONResponse(
             ErrorBody(code=exc.code, message=exc.message).model_dump(),
             status_code=HTTP_STATUS.get(exc.code, 502),
@@ -297,6 +304,14 @@ def create_app(
     async def get_events() -> list[Event]:
         return list(hub.events)
 
+    @app.post("/api/events/clear", status_code=204)
+    async def clear_events() -> None:
+        hub.events.clear()
+
+    @app.get("/api/stats/pgids", response_model=PgidStats, responses=errors)
+    async def get_pgid_stats() -> PgidStats:
+        return await session.call(a.get_pgid_stats)
+
     @app.websocket("/api/ws")
     async def ws(websocket: WebSocket) -> None:
         if not _token_ok(websocket.query_params.get("token")):
@@ -322,3 +337,12 @@ def create_app(
         app.mount("/", StaticFiles(directory=settings.static_dir, html=True), name="ui")
 
     return app
+
+
+def _error_event(source: str, message: str, code: str | None = None) -> Event:
+    return Event(
+        timestamp=time.time(),
+        severity=EventSeverity.ERROR,
+        source=source,
+        message=f"[{code}] {message}" if code else message,
+    )

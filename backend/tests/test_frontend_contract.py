@@ -24,6 +24,9 @@ PAIRS = {
     "PortStats": "PortStats",
     "StatsSnapshot": "StatsSnapshot",
     "TrexEvent": "Event",
+    "FlowStats": "FlowStats",
+    "LatencyStats": "LatencyStats",
+    "PgidStats": "PgidStats",
 }
 
 

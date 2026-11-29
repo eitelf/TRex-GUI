@@ -160,3 +160,39 @@ def test_cli_defaults_to_loopback_and_refuses_remote_without_flag():
         build_settings(parse_args(["--host", "0.0.0.0"]))
     s = build_settings(parse_args(["--host", "0.0.0.0", "--allow-remote"]))
     assert s.token  # auto-generated token for remote mode
+
+
+def test_websocket_pushes_pgids(client):
+    connect(client)
+    client.post("/api/ports/acquire", json={"ports": [0]})
+    client.post("/api/traffic/profile", json={"path": "udp_pgid.py", "ports": [0]})
+    client.post("/api/traffic/start", json={"ports": [0]})
+    assert [f["pg_id"] for f in client.get("/api/stats/pgids").json()["flow"]] == [7, 8]
+    with client.websocket_connect("/api/ws") as ws:
+        for _ in range(20):
+            msg = ws.receive_json()
+            if msg["type"] == "pgids":
+                assert msg["data"]["latency"][0]["pg_id"] == 8
+                break
+        else:
+            pytest.fail("no pgids message")
+
+
+def test_api_errors_are_recorded_as_events_with_seq(client):
+    connect(client)
+    r = client.post("/api/traffic/start", json={"ports": [0]})
+    assert r.status_code == 409
+    events = client.get("/api/events").json()
+    err = [e for e in events if e["source"] == "api"]
+    assert err and err[-1]["severity"] == "error"
+    assert "traffic/start" in err[-1]["message"] and "port_not_acquired" in err[-1]["message"]
+    seqs = [e["seq"] for e in events]
+    assert seqs == sorted(seqs) and len(set(seqs)) == len(seqs) and seqs[0] >= 1
+
+
+def test_events_clear(client):
+    connect(client)
+    client.post("/api/traffic/start", json={"ports": [0]})
+    assert client.get("/api/events").json()
+    assert client.post("/api/events/clear").status_code == 204
+    assert client.get("/api/events").json() == []
