@@ -1,13 +1,18 @@
-// Live telemetry dashboard (#9): global stat tiles, TX/RX throughput charts, per-port
-// counters, and per-pg_id flow/latency statistics when the loaded streams use them.
-import { useMemo, useState } from "react";
+// Live telemetry (#9), grouped into labeled cards (#20) so it is clear what each number is
+// and where it comes from:
+//   Server totals     – sum over all ports (throughput; load & errors)
+//   Rates over time   – charts with their own controls; "All ports" = one line per port
+//   Per-port counters – exact counters + Clear counters
+//   Per-stream (pg_id) – flow and latency statistics, when streams use them
+import { useMemo, useState, type ReactNode } from "react";
 
 import type { PgidStats, PortStats, StatsSnapshot } from "../api/types";
 import { formatCount, formatRate, formatRateShort, formatUsec } from "../lib/format";
 import { LineChart, type Sample, type Series } from "./LineChart";
 
-type Scope = "total" | `${number}`;
-type Layer = "l1" | "l2";
+/** "all" = one line per port; "total" = sum of all ports; else a port id */
+type Scope = "all" | "total" | `${number}`;
+type Measure = "bps_l1" | "bps_l2" | "pps";
 
 const WINDOWS = [
   { sec: 60, label: "1 min" },
@@ -15,36 +20,82 @@ const WINDOWS = [
   { sec: 600, label: "10 min" },
 ];
 
-const SERIES: Series[] = [
+const MEASURES: { value: Measure; label: string; unit: string }[] = [
+  { value: "bps_l1", label: "Bit rate, L1 (on the wire)", unit: "bps" },
+  { value: "bps_l2", label: "Bit rate, L2 (frames)", unit: "bps" },
+  { value: "pps", label: "Packet rate", unit: "pps" },
+];
+
+const TX_RX: Series[] = [
   { key: "tx", label: "TX", color: "var(--series-1)" },
   { key: "rx", label: "RX", color: "var(--series-2)" },
 ];
 
-interface Props {
-  stats: StatsSnapshot | null;
-  history: StatsSnapshot[];
-  pgids: PgidStats | null;
-  onClearStats: () => void;
-  busy: boolean;
-}
+/** Categorical palette slots (validated, D-020); colours follow the port, never its rank. */
+export const PORT_SLOTS = 8;
+export const OTHER_KEY = "other";
 
-function pick(s: StatsSnapshot, scope: Scope): PortStats | undefined {
-  return scope === "total" ? s.total : s.ports[scope];
-}
-
-export function toSamples(history: StatsSnapshot[], scope: Scope, layer: Layer) {
-  const bps: Sample[] = [];
-  const pps: Sample[] = [];
-  for (const s of history) {
-    const p = pick(s, scope);
-    if (!p) continue;
-    bps.push({
-      t: s.timestamp,
-      values: layer === "l1" ? { tx: p.tx_bps_l1, rx: p.rx_bps_l1 } : { tx: p.tx_bps, rx: p.rx_bps },
+/** Series for "all ports": one per port in port order. Past 8 ports the rest fold into
+ *  "Other ports" (a 9th colour is never generated). */
+export function portSeries(portIds: string[]): Series[] {
+  const sorted = [...portIds].sort((a, b) => Number(a) - Number(b));
+  const own = sorted.length > PORT_SLOTS ? sorted.slice(0, PORT_SLOTS - 1) : sorted;
+  const series: Series[] = own.map((id, i) => ({
+    key: `p${id}`,
+    label: `Port ${id}`,
+    color: `var(--series-${i + 1})`,
+  }));
+  if (sorted.length > PORT_SLOTS) {
+    series.push({
+      key: OTHER_KEY,
+      label: `Other ports (${sorted.length - own.length})`,
+      color: "var(--series-other)",
     });
-    pps.push({ t: s.timestamp, values: { tx: p.tx_pps, rx: p.rx_pps } });
   }
-  return { bps, pps };
+  return series;
+}
+
+export function portColor(portIds: string[], id: string): string {
+  return portSeries(portIds).find((s) => s.key === `p${id}`)?.color ?? "var(--series-other)";
+}
+
+function value(p: PortStats, dir: "tx" | "rx", m: Measure): number {
+  if (m === "pps") return dir === "tx" ? p.tx_pps : p.rx_pps;
+  if (m === "bps_l1") return dir === "tx" ? p.tx_bps_l1 : p.rx_bps_l1;
+  return dir === "tx" ? p.tx_bps : p.rx_bps;
+}
+
+/** One chart (TX vs RX) for the total or a single port. */
+export function txRxSamples(
+  history: StatsSnapshot[],
+  scope: "total" | `${number}`,
+  m: Measure,
+): Sample[] {
+  const out: Sample[] = [];
+  for (const s of history) {
+    const p = scope === "total" ? s.total : s.ports[scope];
+    if (p) out.push({ t: s.timestamp, values: { tx: value(p, "tx", m), rx: value(p, "rx", m) } });
+  }
+  return out;
+}
+
+/** Two charts (TX by port, RX by port) for "all ports". */
+export function perPortSamples(history: StatsSnapshot[], series: Series[], m: Measure) {
+  const own = new Set(series.filter((s) => s.key !== OTHER_KEY).map((s) => s.key.slice(1)));
+  const tx: Sample[] = [];
+  const rx: Sample[] = [];
+  for (const s of history) {
+    const vt: Record<string, number> = {};
+    const vr: Record<string, number> = {};
+    for (const [id, p] of Object.entries(s.ports)) {
+      const key = own.has(id) ? `p${id}` : OTHER_KEY;
+      vt[key] = (vt[key] ?? 0) + value(p, "tx", m);
+      vr[key] = (vr[key] ?? 0) + value(p, "rx", m);
+    }
+    tx.push({ t: s.timestamp, values: vt });
+    rx.push({ t: s.timestamp, values: vr });
+  }
+  return { tx, rx };
 }
 
 function Tile({ label, value, sub }: { label: string; value: string; sub?: string }) {
@@ -57,30 +108,129 @@ function Tile({ label, value, sub }: { label: string; value: string; sub?: strin
   );
 }
 
+function Card({
+  title,
+  note,
+  actions,
+  children,
+}: {
+  title: string;
+  note: string;
+  actions?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <section className="card telemetry-card" aria-label={title}>
+      <div className="card-head">
+        <div>
+          <h3 className="card-title">{title}</h3>
+          <p className="card-note">{note}</p>
+        </div>
+        {actions && <div className="row">{actions}</div>}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+interface Props {
+  stats: StatsSnapshot | null;
+  history: StatsSnapshot[];
+  pgids: PgidStats | null;
+  onClearStats: () => void;
+  busy: boolean;
+}
+
 export function TelemetryPanel({ stats, history, pgids, onClearStats, busy }: Props) {
-  const [scope, setScope] = useState<Scope>("total");
-  const [layer, setLayer] = useState<Layer>("l1");
+  const [scope, setScope] = useState<Scope>("all");
+  const [measure, setMeasure] = useState<Measure>("bps_l1");
   const [windowSec, setWindowSec] = useState(60);
   const [frozen, setFrozen] = useState<{ history: StatsSnapshot[]; now: number } | null>(null);
 
   const shown = frozen?.history ?? history;
   // Time axis is anchored to the newest server sample (not the browser clock).
   const now = frozen?.now ?? stats?.timestamp ?? 0;
-  const { bps, pps } = useMemo(() => toSamples(shown, scope, layer), [shown, scope, layer]);
-  const portIds = stats ? Object.keys(stats.ports).sort((a, b) => Number(a) - Number(b)) : [];
+  const portKey = stats ? Object.keys(stats.ports).join(",") : "";
+  const portIds = useMemo(
+    () => (portKey ? portKey.split(",").sort((a, b) => Number(a) - Number(b)) : []),
+    [portKey],
+  );
+  const series = useMemo(() => portSeries(portIds), [portIds]);
+  const m = MEASURES.find((x) => x.value === measure)!;
+  const format = (v: number) => formatRate(v, m.unit);
+  const axisFormat = (v: number) => formatRateShort(v, m.unit);
+  const perPort = useMemo(() => perPortSamples(shown, series, measure), [shown, series, measure]);
+  const single = useMemo(
+    () => (scope === "all" ? [] : txRxSamples(shown, scope, measure)),
+    [shown, scope, measure],
+  );
   const g = stats?.global;
   const t = stats?.total;
-  const l1 = layer === "l1";
+  const scopeLabel = scope === "total" ? "total of all ports" : `port ${scope}`;
+  const windowLabel = WINDOWS.find((w) => w.sec === windowSec)?.label ?? "";
+
+  if (!stats || !g || !t) {
+    return (
+      <div className="telemetry" role="region" aria-label="Telemetry">
+        <section className="card">
+          <p className="muted">Waiting for the first statistics sample…</p>
+        </section>
+      </div>
+    );
+  }
 
   return (
-    <section className="card" aria-label="Telemetry">
-      <div className="card-head">
-        <h2>Telemetry</h2>
-        <div className="row">
+    <div className="telemetry" role="region" aria-label="Telemetry">
+      <Card title="Server totals" note="Sum over all ports of this TRex server, updated every second.">
+        <div className="tile-groups">
+          <div className="tile-group" role="group" aria-label="Throughput">
+            <h4 className="group-title">Throughput</h4>
+            <div className="tiles">
+              <Tile
+                label="TX rate"
+                value={formatRate(t.tx_bps_l1, "bps")}
+                sub={`${formatRate(t.tx_pps, "pps")} · L2 ${formatRate(t.tx_bps, "bps")}`}
+              />
+              <Tile
+                label="RX rate"
+                value={formatRate(t.rx_bps_l1, "bps")}
+                sub={`${formatRate(t.rx_pps, "pps")} · L2 ${formatRate(t.rx_bps, "bps")}`}
+              />
+            </div>
+          </div>
+          <div className="tile-group" role="group" aria-label="Load and errors">
+            <h4 className="group-title">Load &amp; errors</h4>
+            <div className="tiles">
+              <Tile
+                label="CPU utilization"
+                value={`${(g.cpu_util ?? 0).toFixed(1)} %`}
+                sub={`RX core ${(g.rx_cpu_util ?? 0).toFixed(1)} %`}
+              />
+              <Tile
+                label="RX drop rate"
+                value={formatRate(g.rx_drop_bps ?? 0, "bps")}
+                sub={`queue full ${formatCount(g.queue_full ?? 0)}`}
+              />
+              <Tile
+                label="Errors"
+                value={formatCount(t.oerrors + t.ierrors)}
+                sub={`TX ${formatCount(t.oerrors)} · RX ${formatCount(t.ierrors)}`}
+              />
+            </div>
+          </div>
+        </div>
+      </Card>
+
+      <Card
+        title="Rates over time"
+        note={`Last ${windowLabel}, kept in this browser. "All ports" draws one line per port.`}
+      >
+        <div className="row chart-controls">
           <label className="inline">
-            Scope
-            <select value={scope} onChange={(e) => setScope(e.target.value as Scope)}>
-              <option value="total">All ports</option>
+            Ports
+            <select aria-label="Scope" value={scope} onChange={(e) => setScope(e.target.value as Scope)}>
+              <option value="all">All ports (one line each)</option>
+              <option value="total">Total of all ports</option>
               {portIds.map((id) => (
                 <option key={id} value={id}>
                   Port {id}
@@ -89,10 +239,17 @@ export function TelemetryPanel({ stats, history, pgids, onClearStats, busy }: Pr
             </select>
           </label>
           <label className="inline">
-            Bit rate
-            <select value={layer} onChange={(e) => setLayer(e.target.value as Layer)}>
-              <option value="l1">L1 (on the wire)</option>
-              <option value="l2">L2 (frames)</option>
+            Measure
+            <select
+              aria-label="Measure"
+              value={measure}
+              onChange={(e) => setMeasure(e.target.value as Measure)}
+            >
+              {MEASURES.map((x) => (
+                <option key={x.value} value={x.value}>
+                  {x.label}
+                </option>
+              ))}
             </select>
           </label>
           <label className="inline">
@@ -108,107 +265,125 @@ export function TelemetryPanel({ stats, history, pgids, onClearStats, busy }: Pr
           <button
             type="button"
             aria-pressed={frozen !== null}
-            onClick={() =>
-              setFrozen(frozen ? null : { history, now: stats?.timestamp ?? 0 })
-            }
+            onClick={() => setFrozen(frozen ? null : { history, now: stats.timestamp })}
           >
             {frozen ? "Resume charts" : "Pause charts"}
           </button>
+        </div>
+        {frozen && (
+          <p className="muted" role="status">
+            Charts paused at {new Date(frozen.now * 1000).toLocaleTimeString()}; the numbers on
+            this page stay live.
+          </p>
+        )}
+        <div className="charts">
+          {scope === "all" ? (
+            <>
+              <LineChart
+                title={`Transmitted (TX) by port · ${m.label}`}
+                series={series}
+                samples={perPort.tx}
+                windowSec={windowSec}
+                now={now}
+                format={format}
+                axisFormat={axisFormat}
+              />
+              <LineChart
+                title={`Received (RX) by port · ${m.label}`}
+                series={series}
+                samples={perPort.rx}
+                windowSec={windowSec}
+                now={now}
+                format={format}
+                axisFormat={axisFormat}
+              />
+            </>
+          ) : (
+            <LineChart
+              title={`TX and RX · ${scopeLabel} · ${m.label}`}
+              series={TX_RX}
+              samples={single}
+              windowSec={windowSec}
+              now={now}
+              format={format}
+              axisFormat={axisFormat}
+            />
+          )}
+        </div>
+      </Card>
+
+      <Card
+        title="Per-port counters"
+        note="Exact counters per port since TRex started or the last Clear counters; rates are current."
+        actions={
           <button type="button" onClick={onClearStats} disabled={busy}>
             Clear counters
           </button>
-        </div>
-      </div>
-
-      {!stats ? (
-        <p className="muted">Waiting for the first statistics sample…</p>
-      ) : (
-        <>
-          <div className="tiles">
-            <Tile label="TX rate" value={formatRate(l1 ? t!.tx_bps_l1 : t!.tx_bps, "bps")} sub={formatRate(t!.tx_pps, "pps")} />
-            <Tile label="RX rate" value={formatRate(l1 ? t!.rx_bps_l1 : t!.rx_bps, "bps")} sub={formatRate(t!.rx_pps, "pps")} />
-            <Tile label="CPU utilization" value={`${(g!.cpu_util ?? 0).toFixed(1)} %`} sub={`RX core ${(g!.rx_cpu_util ?? 0).toFixed(1)} %`} />
-            <Tile label="RX drop rate" value={formatRate(g!.rx_drop_bps ?? 0, "bps")} sub={`queue full ${formatCount(g!.queue_full ?? 0)}`} />
-            <Tile label="Errors" value={formatCount(t!.oerrors + t!.ierrors)} sub={`TX ${formatCount(t!.oerrors)} · RX ${formatCount(t!.ierrors)}`} />
-          </div>
-
-          {frozen && (
-            <p className="muted" role="status">
-              Charts paused at {new Date(frozen.now * 1000).toLocaleTimeString()}; numbers
-              below stay live.
-            </p>
-          )}
-          <div className="charts">
-            <LineChart
-              title={`Bit rate (${l1 ? "L1" : "L2"}) · ${scope === "total" ? "all ports" : `port ${scope}`}`}
-              series={SERIES}
-              samples={bps}
-              windowSec={windowSec}
-              now={now}
-              format={(v) => formatRate(v, "bps")}
-              axisFormat={(v) => formatRateShort(v, "bps")}
-            />
-            <LineChart
-              title={`Packet rate · ${scope === "total" ? "all ports" : `port ${scope}`}`}
-              series={SERIES}
-              samples={pps}
-              windowSec={windowSec}
-              now={now}
-              format={(v) => formatRate(v, "pps")}
-              axisFormat={(v) => formatRateShort(v, "pps")}
-            />
-          </div>
-
-          <h3 className="sub-head">Per port</h3>
-          <div className="table-wrap">
-            <table className="num" aria-label="Per-port statistics">
-              <thead>
-                <tr>
-                  <th>Port</th>
-                  <th>TX pps</th>
-                  <th>RX pps</th>
-                  <th>TX L2</th>
-                  <th>TX L1</th>
-                  <th>RX L2</th>
-                  <th>RX L1</th>
-                  <th>TX util</th>
-                  <th>TX packets</th>
-                  <th>RX packets</th>
-                  <th>TX bytes</th>
-                  <th>RX bytes</th>
-                  <th>TX errors</th>
-                  <th>RX errors</th>
+        }
+      >
+        <div className="table-wrap">
+          <table className="num" aria-label="Per-port statistics">
+            <thead>
+              <tr>
+                <th>Port</th>
+                <th>TX pps</th>
+                <th>RX pps</th>
+                <th>TX L2</th>
+                <th>TX L1</th>
+                <th>RX L2</th>
+                <th>RX L1</th>
+                <th>TX util</th>
+                <th>TX packets</th>
+                <th>RX packets</th>
+                <th>TX bytes</th>
+                <th>RX bytes</th>
+                <th>TX errors</th>
+                <th>RX errors</th>
+              </tr>
+            </thead>
+            <tbody>
+              {[
+                ...portIds.map((id) => [id, stats.ports[id]] as const),
+                ["Total", stats.total] as const,
+              ].map(([id, p]) => (
+                <tr key={id} className={id === "Total" ? "total-row" : undefined}>
+                  <td>
+                    {id !== "Total" && (
+                      <span
+                        className="swatch"
+                        style={{ background: portColor(portIds, id) }}
+                        aria-hidden="true"
+                      />
+                    )}{" "}
+                    {id}
+                  </td>
+                  <td>{formatRate(p.tx_pps, "pps")}</td>
+                  <td>{formatRate(p.rx_pps, "pps")}</td>
+                  <td>{formatRate(p.tx_bps, "bps")}</td>
+                  <td>{formatRate(p.tx_bps_l1, "bps")}</td>
+                  <td>{formatRate(p.rx_bps, "bps")}</td>
+                  <td>{formatRate(p.rx_bps_l1, "bps")}</td>
+                  <td>{id === "Total" ? "—" : `${p.tx_util.toFixed(2)} %`}</td>
+                  <td data-testid={`opackets-${id}`}>{formatCount(p.opackets)}</td>
+                  <td data-testid={`ipackets-${id}`}>{formatCount(p.ipackets)}</td>
+                  <td>{formatCount(p.obytes)}</td>
+                  <td>{formatCount(p.ibytes)}</td>
+                  <td className={p.oerrors ? "bad-text" : undefined}>{formatCount(p.oerrors)}</td>
+                  <td className={p.ierrors ? "bad-text" : undefined}>{formatCount(p.ierrors)}</td>
                 </tr>
-              </thead>
-              <tbody>
-                {[...portIds.map((id) => [id, stats.ports[id]] as const), ["Total", stats.total] as const].map(
-                  ([id, p]) => (
-                    <tr key={id} className={id === "Total" ? "total-row" : undefined}>
-                      <td>{id}</td>
-                      <td>{formatRate(p.tx_pps, "pps")}</td>
-                      <td>{formatRate(p.rx_pps, "pps")}</td>
-                      <td>{formatRate(p.tx_bps, "bps")}</td>
-                      <td>{formatRate(p.tx_bps_l1, "bps")}</td>
-                      <td>{formatRate(p.rx_bps, "bps")}</td>
-                      <td>{formatRate(p.rx_bps_l1, "bps")}</td>
-                      <td>{id === "Total" ? "—" : `${p.tx_util.toFixed(2)} %`}</td>
-                      <td data-testid={`opackets-${id}`}>{formatCount(p.opackets)}</td>
-                      <td data-testid={`ipackets-${id}`}>{formatCount(p.ipackets)}</td>
-                      <td>{formatCount(p.obytes)}</td>
-                      <td>{formatCount(p.ibytes)}</td>
-                      <td className={p.oerrors ? "bad-text" : undefined}>{formatCount(p.oerrors)}</td>
-                      <td className={p.ierrors ? "bad-text" : undefined}>{formatCount(p.ierrors)}</td>
-                    </tr>
-                  ),
-                )}
-              </tbody>
-            </table>
-          </div>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Card>
 
-          <PgidSection pgids={pgids} />
-        </>
-      )}
-    </section>
+      <Card
+        title="Per-stream statistics (pg_id)"
+        note="Only for streams that carry flow or latency statistics (a packet group id, pg_id)."
+      >
+        <PgidSection pgids={pgids} />
+      </Card>
+    </div>
   );
 }
 
@@ -225,7 +400,7 @@ function PgidSection({ pgids }: { pgids: PgidStats | null }) {
     <>
       {pgids.flow.length > 0 && (
         <>
-          <h3 className="sub-head">Flow statistics by pg_id</h3>
+          <h4 className="group-title">Flow statistics by pg_id</h4>
           <div className="table-wrap">
             <table className="num" aria-label="Flow statistics by pg_id">
               <thead>
@@ -260,7 +435,7 @@ function PgidSection({ pgids }: { pgids: PgidStats | null }) {
       )}
       {pgids.latency.length > 0 && (
         <>
-          <h3 className="sub-head">Latency by pg_id</h3>
+          <h4 className="group-title">Latency by pg_id</h4>
           <div className="table-wrap">
             <table className="num" aria-label="Latency by pg_id">
               <thead>

@@ -863,3 +863,78 @@ a {
 .table-wrap {
   position: relative;
 }
+
+/* --- telemetry cards and per-port colours (#20) -------------------------------------- */
+/* categorical palette, fixed order, colour follows the port (validated: D-020) */
+:root {
+  --series-3: #1baf7a;
+  --series-4: #eda100;
+  --series-5: #e87ba4;
+  --series-6: #008300;
+  --series-7: #6250d6;
+  --series-8: #e34948;
+  --series-other: #8a8f98;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --series-3: #199e70;
+    --series-4: #c98500;
+    --series-5: #d55181;
+    --series-6: #0ca30c;
+    --series-7: #9085e9;
+    --series-8: #e66767;
+    --series-other: #7d848e;
+  }
+}
+
+:root[data-theme="dark"] {
+  --series-3: #199e70;
+  --series-4: #c98500;
+  --series-5: #d55181;
+  --series-6: #0ca30c;
+  --series-7: #9085e9;
+  --series-8: #e66767;
+  --series-other: #7d848e;
+}
+
+.telemetry {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.card-title {
+  font-size: 15px;
+}
+
+.card-note {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.tile-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 16px;
+}
+
+.tile-group {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+}
+
+.group-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.chart-controls {
+  margin-bottom: 4px;
+}

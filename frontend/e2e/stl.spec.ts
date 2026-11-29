@@ -168,8 +168,15 @@ test("live telemetry, pg_id latency and event log (#9 #10)", async ({ page }) =>
 
   // charts and counters update live (#9)
   await openPage(page, "Telemetry");
-  const pps = page.getByRole("img", { name: /^Packet rate/ });
-  await expect(pps).toHaveAccessibleName(/TX [1-9][\d.]* (k?)pps/);
+  await expect(page.getByRole("region", { name: "Server totals" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Per-stream statistics (pg_id)" })).toBeVisible();
+  await page.getByLabel("Measure").selectOption("pps");
+  const pps = page.getByRole("img", { name: /^Transmitted \(TX\) by port/ });
+  await expect(pps).toHaveAccessibleName(/Port 0 [1-9][\d.]* (k?)pps, Port 1 0 pps/);
+  // RX by port: loopback, port 1 receives what port 0 sends
+  await expect(page.getByRole("img", { name: /^Received \(RX\) by port/ })).toHaveAccessibleName(
+    /Port 1 [1-9][\d.]* (k?)pps/,
+  );
   await expect(page.getByTestId("opackets-0")).not.toHaveText("0");
   await expect(page.getByTestId("ipackets-1")).not.toHaveText("0"); // loopback RX
   await expect(page.getByTestId("flow-7")).toBeVisible();
@@ -188,8 +195,8 @@ test("live telemetry, pg_id latency and event log (#9 #10)", async ({ page }) =>
   await pps.scrollIntoViewIfNeeded(); // mouse coordinates are viewport-relative
   const box = (await pps.boundingBox())!;
   await page.mouse.move(box.x + box.width - 80, box.y + box.height / 2);
-  await expect(pps.getByRole("status")).toContainText("TX");
-  await expect(pps.getByRole("status")).toContainText("RX");
+  await expect(pps.getByRole("status")).toContainText("Port 0");
+  await expect(pps.getByRole("status")).toContainText("Port 1");
   await shot(page, "telemetry");
 
   // the duration elapses -> TRex sends an async event that reaches the log (#10)
@@ -347,8 +354,14 @@ test("central dashboard: two TRex servers, one view by default, several on reque
   await openPage(page, "Telemetry");
   const ta = page.getByRole("region", { name: `Server ${MAIN}`, exact: true });
   const tb = page.getByRole("region", { name: `Server ${B}`, exact: true });
-  await expect(tb.getByRole("img", { name: /^Packet rate/ })).toHaveAccessibleName(/TX [1-9][\d.]* (k?)pps/);
-  await expect(ta.getByRole("img", { name: /^Packet rate/ })).toHaveAccessibleName(/TX 0 pps/);
+  await tb.getByLabel("Measure").selectOption("pps");
+  await ta.getByLabel("Measure").selectOption("pps");
+  await expect(tb.getByRole("img", { name: /^Transmitted \(TX\)/ })).toHaveAccessibleName(
+    /Port 0 [1-9][\d.]* (k?)pps/,
+  );
+  await expect(ta.getByRole("img", { name: /^Transmitted \(TX\)/ })).toHaveAccessibleName(
+    /Port 0 0 pps, Port 1 0 pps/,
+  );
   await shot(page, "dashboard-two-servers");
 
   // survives a reload (server database + connections on the bridge, view in the browser)

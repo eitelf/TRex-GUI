@@ -105,14 +105,36 @@ describe("telemetry helpers", () => {
     expect(niceMax(2300)).toBe(2500);
     expect(niceMax(42_000_000)).toBe(50_000_000);
   });
-  it("toSamples picks scope and layer", async () => {
-    const { toSamples } = await import("../components/TelemetryPanel");
+  it("txRxSamples / perPortSamples pick scope and measure", async () => {
+    const { txRxSamples, perPortSamples, portSeries } = await import(
+      "../components/TelemetryPanel"
+    );
     const { snapshot } = await import("../test/fakeBridge");
     const h = [snapshot(1, 10), snapshot(2, 20)];
-    expect(toSamples(h, "total", "l1").bps.map((s) => s.values.tx)).toEqual([6720, 13440]);
-    expect(toSamples(h, "total", "l2").bps[1].values.rx).toBe(10240);
-    expect(toSamples(h, "1", "l1").pps[1].values).toEqual({ tx: 0, rx: 20 });
-    expect(toSamples(h, "9", "l1").pps).toEqual([]);
+    expect(txRxSamples(h, "total", "bps_l1").map((x) => x.values.tx)).toEqual([6720, 13440]);
+    expect(txRxSamples(h, "total", "bps_l2")[1].values.rx).toBe(10240);
+    expect(txRxSamples(h, "1", "pps")[1].values).toEqual({ tx: 0, rx: 20 });
+    expect(txRxSamples(h, "9", "pps")).toEqual([]);
+    const pp = perPortSamples(h, portSeries(["0", "1"]), "pps");
+    expect(pp.tx[1].values).toEqual({ p0: 20, p1: 0 });
+    expect(pp.rx[1].values).toEqual({ p0: 0, p1: 20 });
+  });
+  it("portSeries: fixed colour order by port, more than 8 ports fold into Other", async () => {
+    const { portSeries, portColor, OTHER_KEY } = await import("../components/TelemetryPanel");
+    expect(portSeries(["1", "0"]).map((x) => [x.key, x.color])).toEqual([
+      ["p0", "var(--series-1)"],
+      ["p1", "var(--series-2)"],
+    ]);
+    const ten = Array.from({ length: 10 }, (_, i) => String(i));
+    const series = portSeries(ten);
+    expect(series).toHaveLength(8);
+    expect(series[6]).toMatchObject({ key: "p6", color: "var(--series-7)" });
+    expect(series[7]).toMatchObject({
+      key: OTHER_KEY,
+      label: "Other ports (3)",
+      color: "var(--series-other)",
+    });
+    expect(portColor(ten, "9")).toBe("var(--series-other)");
   });
   it("formats counts and microseconds", async () => {
     const { formatCount, formatUsec } = await import("./format");

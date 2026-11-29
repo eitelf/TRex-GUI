@@ -86,7 +86,9 @@ describe("pages (#17)", () => {
     await go("Logs");
     act(() => bridge.ws()!.push({ type: "stats", data: snapshot(101, 2000) }));
     await go("Telemetry");
-    expect(screen.getByRole("img", { name: /^Packet rate/ })).toHaveAccessibleName(/TX 2.00 kpps/);
+    expect(screen.getByRole("img", { name: /^Transmitted \(TX\)/ })).toHaveAccessibleName(
+      /Port 0 1.34 Mbps/,
+    );
   });
 
   it("Logs tab shows the number of errors", async () => {

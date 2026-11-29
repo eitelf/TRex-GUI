@@ -410,3 +410,26 @@ Status values: `Accepted` · `Proposed` (awaiting user confirmation) · `Superse
   entries and connect to any listed TRex.
 - **Rejected:** a per-browser server list (not central); one bridge per TRex (no shared
   dashboard); a shared worker thread for all servers (one slow server would stall the rest).
+
+## D-020 — Telemetry grouped into labeled cards; one chart line per port (#20)
+- **Date:** 2026-11-29 · **Status:** Accepted (user request)
+- **Cards, each with a title and a one-line note on what the data is and where it comes from:**
+  - **Server totals**, with groups *Throughput* (TX/RX rate L1 plus pps and L2) and *Load &
+    errors* (CPU, RX drop rate / queue full, TX/RX errors);
+  - **Rates over time** (the charts plus their own controls: Ports, Measure, Window, Pause);
+  - **Per-port counters** (exact table; *Clear counters* sits with what it clears);
+  - **Per-stream statistics (pg_id)** (flow and latency tables).
+- **Charts:** the default scope is **"All ports (one line each)"**: two charts, *Transmitted (TX)
+  by port* and *Received (RX) by port*, one line per port. The alternative, putting TX and RX
+  of every port in one chart, was rejected: 2×N lines can't be read. "Total of all ports" and
+  "Port N" keep TX vs RX in one chart. The **Measure** select (L1 bits / L2 bits / packets)
+  replaces showing bit and packet rate charts side by side, so a server shows at most two
+  charts at once.
+- **Colors:** the 8-slot categorical palette in fixed order, light and dark steps, and the
+  **color follows the port** (port order, never rank). Validated against our surfaces with the
+  dataviz validator: all checks pass in both modes (worst adjacent CVD ΔE 9.1 light, 8.4 dark).
+  Light mode has 3 slots (aqua, yellow, magenta) below 3:1 contrast, so the relief rule
+  applies: the legend is always shown, direct end labels appear for up to 4 lines, the
+  tooltip lists every line, and the per-port table is the table view, with matching color
+  swatches. More than 8 ports fold into a neutral "Other ports" line; a 9th color is never
+  generated.

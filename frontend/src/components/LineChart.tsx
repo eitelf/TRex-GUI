@@ -27,6 +27,8 @@ interface Props {
 }
 
 const M = { top: 12, right: 64, bottom: 24, left: 72 };
+// dataviz rule: direct end labels for up to 4 lines; above that the legend + tooltip carry it
+export const MAX_DIRECT_LABELS = 4;
 
 export function niceMax(v: number): number {
   if (!(v > 0)) return 1;
@@ -168,6 +170,7 @@ export function LineChart({
             <path key={p.key} d={p.d} className="line" style={{ stroke: p.color }} />
           ))}
           {last &&
+            series.length <= MAX_DIRECT_LABELS &&
             labels.map((l) => (
               <text key={l.key} className="end-label" x={M.left + plotW + 8} y={l.ly} dy="0.32em">
                 {l.label}

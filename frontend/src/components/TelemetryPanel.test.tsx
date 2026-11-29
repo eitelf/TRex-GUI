@@ -24,19 +24,45 @@ describe("telemetry dashboard (#9)", () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
+  it("groups the data into labeled sections", async () => {
+    const { push } = await renderLive();
+    push({ type: "stats", data: snapshot(100, 1000) });
+    const telemetry = screen.getByRole("region", { name: "Telemetry" });
+    const cards = within(telemetry)
+      .getAllByRole("region")
+      .map((r) => r.getAttribute("aria-label"));
+    expect(cards).toEqual([
+      "Server totals",
+      "Rates over time",
+      "Per-port counters",
+      "Per-stream statistics (pg_id)",
+    ]);
+    const totals = screen.getByRole("region", { name: "Server totals" });
+    expect(within(totals).getByRole("group", { name: "Throughput" })).toHaveTextContent(
+      /TX rate.*RX rate/,
+    );
+    expect(within(totals).getByRole("group", { name: "Load and errors" })).toHaveTextContent(
+      /CPU utilization.*RX drop rate.*Errors/,
+    );
+    // Clear counters lives with the counters it clears
+    const counters = screen.getByRole("region", { name: "Per-port counters" });
+    expect(within(counters).getByRole("button", { name: "Clear counters" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Rates over time" })).toHaveTextContent(
+      /one line per port/,
+    );
+  });
+
   it("waits for the first sample, then shows global tiles and per-port counters", async () => {
     const { push } = await renderLive();
     expect(screen.getByText(/Waiting for the first statistics sample/)).toBeInTheDocument();
     push({ type: "stats", data: snapshot(100, 1000) });
 
     const tiles = screen.getByText("TX rate").closest(".tile")!;
-    expect(tiles).toHaveTextContent("672.00 kbps"); // L1 by default
+    expect(tiles).toHaveTextContent("672.00 kbps"); // L1
     expect(tiles).toHaveTextContent("1.00 kpps");
+    expect(tiles).toHaveTextContent("L2 512.00 kbps");
     expect(screen.getByText("CPU utilization").closest(".tile")).toHaveTextContent("12.5 %");
     expect(screen.getByText("Errors").closest(".tile")).toHaveTextContent("0");
-
-    fireEvent.change(screen.getByLabelText("Bit rate"), { target: { value: "l2" } });
-    expect(screen.getByText("TX rate").closest(".tile")).toHaveTextContent("512.00 kbps");
 
     const table = screen.getByRole("table", { name: "Per-port statistics" });
     for (const h of ["TX pps", "RX pps", "TX L2", "TX L1", "RX L2", "RX L1", "TX errors", "RX errors"])
@@ -46,43 +72,78 @@ describe("telemetry dashboard (#9)", () => {
     expect(screen.getByTestId("opackets-Total")).toHaveTextContent("100,000");
   });
 
-  it("charts update live from WebSocket samples and the crosshair lists TX and RX", async () => {
+  it("all ports: one line per port in TX and RX charts, each port its own colour", async () => {
     const { push } = await renderLive();
     push({ type: "stats", data: snapshot(100, 1000) });
     push({ type: "stats", data: snapshot(101, 2000) });
-    expect(chart(/^Packet rate/)).toHaveAccessibleName(/TX 2.00 kpps, RX 2.00 kpps/);
+    fireEvent.change(screen.getByLabelText("Measure"), { target: { value: "pps" } });
+    const tx = chart(/^Transmitted \(TX\) by port/);
+    const rx = chart(/^Received \(RX\) by port/);
+    expect(tx).toHaveAccessibleName(/Port 0 2.00 kpps, Port 1 0 pps/);
+    expect(rx).toHaveAccessibleName(/Port 0 0 pps, Port 1 2.00 kpps/); // loopback 0 -> 1
     push({ type: "stats", data: snapshot(102, 3000) });
-    expect(chart(/^Packet rate/)).toHaveAccessibleName(/TX 3.00 kpps/);
-    expect(chart(/^Bit rate \(L1\)/)).toHaveAccessibleName(/TX 2.02 Mbps/);
+    expect(tx).toHaveAccessibleName(/Port 0 3.00 kpps/);
 
-    const body = chart(/^Packet rate/);
-    fireEvent.focus(body);
-    fireEvent.keyDown(body, { key: "ArrowLeft" });
-    const tip = within(body).getByRole("status");
-    expect(tip).toHaveTextContent("TX2.00 kpps");
-    expect(tip).toHaveTextContent("RX2.00 kpps");
-    fireEvent.keyDown(body, { key: "Escape" });
-    expect(within(body).queryByRole("status")).not.toBeInTheDocument();
+    // legend + line colours: port 0 = slot 1, port 1 = slot 2 (colour follows the port)
+    const figure = tx.closest("figure")!;
+    const legend = [...figure.querySelectorAll(".legend-item")].map((l) => l.textContent);
+    expect(legend).toEqual(["Port 0", "Port 1"]);
+    // up to 4 lines also get direct end labels (dataviz rule)
+    const ends = [...figure.querySelectorAll("text.end-label")].map((l) => l.textContent);
+    expect(ends.sort()).toEqual(["Port 0", "Port 1"]);
+    const strokes = [...figure.querySelectorAll("path.line")].map(
+      (pth) => (pth as SVGPathElement).style.stroke,
+    );
+    expect(strokes).toEqual(["var(--series-1)", "var(--series-2)"]);
+    // the per-port table carries the same colours
+    const swatches = [
+      ...screen.getByRole("table", { name: "Per-port statistics" }).querySelectorAll(".swatch"),
+    ];
+    expect(swatches.map((sw) => (sw as HTMLElement).style.background)).toEqual([
+      "var(--series-1)",
+      "var(--series-2)",
+    ]);
+
+    // crosshair tooltip lists every port
+    fireEvent.focus(tx);
+    fireEvent.keyDown(tx, { key: "ArrowLeft" });
+    const tip = within(tx).getByRole("status");
+    expect(tip).toHaveTextContent("Port 02.00 kpps");
+    expect(tip).toHaveTextContent("Port 10 pps");
+    fireEvent.keyDown(tx, { key: "Escape" });
+    expect(within(tx).queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("total and single-port scopes show TX vs RX in one chart", async () => {
+    const { push } = await renderLive();
+    push({ type: "stats", data: snapshot(100, 1000) });
+    fireEvent.change(screen.getByLabelText("Measure"), { target: { value: "pps" } });
+    fireEvent.change(screen.getByLabelText("Scope"), { target: { value: "1" } });
+    expect(chart(/^TX and RX · port 1 · Packet rate/)).toHaveAccessibleName(
+      /TX 0 pps, RX 1.00 kpps/,
+    );
+    fireEvent.change(screen.getByLabelText("Scope"), { target: { value: "total" } });
+    expect(chart(/^TX and RX · total of all ports/)).toHaveAccessibleName(
+      /TX 1.00 kpps, RX 1.00 kpps/,
+    );
+    fireEvent.change(screen.getByLabelText("Measure"), { target: { value: "bps_l2" } });
+    expect(chart(/^TX and RX · total of all ports · Bit rate, L2/)).toHaveAccessibleName(
+      /TX 512.00 kbps/,
+    );
   });
 
   it("pause freezes the charts while numbers stay live; resume catches up", async () => {
     const { push } = await renderLive();
     push({ type: "stats", data: snapshot(100, 1000) });
+    fireEvent.change(screen.getByLabelText("Measure"), { target: { value: "pps" } });
     fireEvent.click(screen.getByRole("button", { name: "Pause charts" }));
     push({ type: "stats", data: snapshot(101, 5000) });
-    expect(chart(/^Packet rate/)).toHaveAccessibleName(/TX 1.00 kpps/);
+    expect(chart(/^Transmitted \(TX\)/)).toHaveAccessibleName(/Port 0 1.00 kpps/);
     expect(screen.getByText("TX rate").closest(".tile")).toHaveTextContent("5.00 kpps");
     expect(screen.getByText(/Charts paused at/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Resume charts" }));
-    expect(chart(/^Packet rate/)).toHaveAccessibleName(/TX 5.00 kpps/);
-  });
-
-  it("scope selects one port", async () => {
-    const { push } = await renderLive();
-    push({ type: "stats", data: snapshot(100, 1000) });
-    fireEvent.change(screen.getByLabelText("Scope"), { target: { value: "1" } });
-    expect(chart(/^Packet rate · port 1/)).toHaveAccessibleName(/TX 0 pps, RX 1.00 kpps/);
+    expect(chart(/^Transmitted \(TX\)/)).toHaveAccessibleName(/Port 0 5.00 kpps/);
   });
 
   it("shows flow and latency statistics per pg_id when streams use them", async () => {
