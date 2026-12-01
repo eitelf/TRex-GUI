@@ -567,7 +567,7 @@ Status values: `Accepted` · `Proposed` (awaiting user confirmation) · `Superse
   only profiles for the server's mode. Each profile has a `mode`, taken from TRex's
   `stl/`/`astf/` folders or detected from the code. In Telemetry, *Flows (ASTF)* and
   *Latency (ASTF)* replace the pg_id card. The header badge and server titles show the
-  mode. LLDP/CDP (#26) stays STL-only for now; ASTF ports say so.
+  mode. LLDP/CDP (#26) was STL-only at first; ASTF followed with D-026.
 - **Files:** ASTF profiles read pcaps from `../avl/` and `../cap2/` relative to the profile.
   The client export and the fetch script now include `astf/`, `avl/` and `cap2/`.
 - **Tests:** an ASTF TRex container (`trex_test_server.py start --mode astf`) runs in CI.
@@ -579,3 +579,33 @@ Status values: `Accepted` · `Proposed` (awaiting user confirmation) · `Superse
 - **Rejected:** a manual STL/ASTF setting per server (the server knows its mode);
   restarting one TRex to switch modes (the user chose a second TRex for the demo); mixing
   ASTF options into the STL start request (separate `/astf/start`).
+
+## D-026 — LLDP/CDP on ASTF servers; ASTF stats without acquired ports (#28, #29)
+- **Date:** 2026-12-01 · **Status:** Accepted (user request; bug report)
+- **#28 (bug):** the ASTF client's `get_stats()` without ports uses the *acquired* ports.
+  Right after connecting that's none, so the poller logged "action requires at least one
+  port" every second. The adapter now asks for all ports, as the STL path already did.
+- **#29:** the LLDP/CDP switch (D-023) works on ASTF servers with the same code. Two
+  differences, both verified on v3.08:
+  - The ASTF API module doesn't export `PacketBuffer`, so it comes from
+    `trex.common.trex_client`, which works for both modes.
+  - ASTF switches service mode for the **whole server** (one RPC; the port list is
+    ignored). Switching discovery on for one ASTF port puts all ports into filtered mode,
+    which only sends non-TCP/UDP frames to the CPU, so test traffic keeps running.
+    Capture and advertising still happen only on the switched ports. The mode is left
+    only when the *last* discovery port is switched off, and only if discovery set it.
+    Verified: HTTP flows run while discovery is on.
+- **Fast start (both modes):** after discovery (re)starts on a port, it sends 4
+  advertisements 1 s apart (one per bridge tick), then one every 30 s (802.1AB txFast /
+  msgFastTx). One lost frame no longer hides a port for 30 s.
+- **Test-image artifact:** after ASTF traffic, the emulated memif link of the Docker test
+  image can keep replaying old frames into port 0 (hundreds of thousands per second while
+  idle, nothing sent). Neighbors from earlier runs then reappear until their TTL ends, and
+  new frames can be dropped. Real NICs aren't affected. Tests therefore:
+  - accept other neighbors and look for this run's peer;
+  - run the ASTF discovery checks on a fresh link (first in the integration file; CI
+    restarts the ASTF container before e2e).
+  For TRex-Demo-ASTF: `docker restart TRex-Demo-ASTF` clears it.
+- **Rejected:** per-port service mode on ASTF (not possible, the server switches all
+  ports); a longer test wait instead of fresh links (the replay can drop frames for
+  minutes).

@@ -164,7 +164,9 @@ port listens for LLDP and CDP and advertises itself (port number and name, the s
 name) every 30 s. A *Neighbors* table lists the details (system, port, management address,
 capabilities, platform). Discovery needs the port to be owned by this GUI. It runs TRex's
 filtered service mode, so test traffic keeps running, but the discovery frames show up in
-the port counters (D-023).
+the port counters (D-023). This works on STL and ASTF servers. On ASTF, TRex switches
+this mode for all ports at once, so it stays on until the last port's switch is off
+(D-026).
 
 **ASTF (Advanced Stateful):** a TRex server runs either STL or ASTF. The GUI tells them apart
 on connect, with nothing to set per server, and shows the mode in the header. On an ASTF
@@ -202,7 +204,9 @@ A permanent all-in-one container for testing and demos on your own machine. It r
 v3.08 with **4 ports** (0↔1 and 2↔3 looped to each other, so you can try port groups and
 run different profiles at the same time) **and** the GUI, already set up to use that TRex.
 A second container, **TRex-Demo-ASTF**, runs a TRex in ASTF mode. The GUI lists it as
-"TRex-Demo ASTF" (local tools: `127.0.0.1:4511`).
+"TRex-Demo ASTF" (local tools: `127.0.0.1:4511`). After ASTF traffic, its emulated
+port link can replay old frames: counters move while idle and old LLDP/CDP neighbors
+come back. `docker restart TRex-Demo-ASTF` clears it (D-026).
 It restarts on its own after a crash, a Docker restart or a reboot (D-016).
 
 ```sh

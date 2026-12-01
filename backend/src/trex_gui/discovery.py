@@ -20,6 +20,10 @@ CDP_MULTICAST = bytes.fromhex("01000ccccccc")
 BPF_FILTER = "ether proto 0x88cc or ether dst 01:00:0c:cc:cc:cc"
 
 ADVERTISE_INTERVAL = 30.0  # seconds, the LLDP default (msgTxInterval)
+# fast start (802.1AB txFast): after discovery (re)starts, this many advertisements
+# FAST_INTERVAL apart, so one lost frame doesn't hide the port for 30 s (#29)
+FAST_COUNT = 4
+FAST_INTERVAL = 1.0  # msgFastTx
 LLDP_TTL = 120  # 4 x interval, as 802.1AB recommends
 CDP_TTL = 180  # CDP default holdtime
 

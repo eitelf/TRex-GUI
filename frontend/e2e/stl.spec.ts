@@ -561,7 +561,7 @@ test("port groups: two groups at once, then one group of two pairs, on a 4-port 
 
 const ASTF_SERVER = process.env.E2E_TREX_ASTF; // "host:rpc:async" of a TRex in ASTF mode (#8)
 
-test("ASTF: HTTP flows from the TRex example, counters and latency (#8)", async ({ page }) => {
+test("ASTF: LLDP/CDP neighbors, HTTP flows, counters and latency (#8 #29)", async ({ page }) => {
   test.skip(!ASTF_SERVER, "E2E_TREX_ASTF (TRex in ASTF mode) not set");
   const [hostA, rpcA, asyncA] = ASTF_SERVER!.split(":");
   const A = "E2E TRex ASTF";
@@ -577,6 +577,11 @@ test("ASTF: HTTP flows from the TRex example, counters and latency (#8)", async 
   await page.getByRole("button", { name: "Force acquire…" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Force acquire" }).click();
   await expect(youTags(page)).toHaveCount(2);
+  // LLDP/CDP on ASTF (#29): the looped ports see each other
+  for (const p of [0, 1]) await setDiscovery(page, p, true);
+  await expect(page.getByTestId("neighbor-0")).toContainText(`${A} · Port 1`, { timeout: 45_000 });
+  await expect(page.getByTestId("neighbor-1")).toContainText(`${A} · Port 0`, { timeout: 45_000 });
+
   const card = page.getByRole("region", { name: "Traffic ASTF", exact: true });
   const clear = card.getByRole("button", { name: "Clear profile" });
   if (await clear.isEnabled()) await clear.click(); // leftovers of an earlier run
@@ -611,6 +616,7 @@ test("ASTF: HTTP flows from the TRex example, counters and latency (#8)", async 
   await expect(card.getByTestId("astf-summary")).toContainText("profile loaded", { timeout: 30_000 });
   await card.getByRole("button", { name: "Clear profile" }).click();
   await expect(card.getByTestId("astf-summary")).toContainText("no profile loaded");
+  for (const p of [0, 1]) await setDiscovery(page, p, false);
   await page.getByLabel("Select all ports").check();
   await page.getByRole("button", { name: "Release" }).click();
   await expect(youTags(page)).toHaveCount(0);

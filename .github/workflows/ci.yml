@@ -88,6 +88,8 @@ jobs:
           TREX_SERVER_ASTF: 127.0.0.1:34501:34500
           TREX_CLIENT_PATH: ${{ github.workspace }}/.trex-client
         run: python -m pytest -m integration -q -W ignore tests/integration
+      - name: Restart the ASTF TRex (fresh link for the e2e LLDP/CDP check, D-026)
+        run: python scripts/trex_test_server.py start --name trex-gui-astf --rpc-port 34501 --async-port 34500 --mode astf
       - uses: actions/setup-node@v7
         with:
           node-version: lts/*

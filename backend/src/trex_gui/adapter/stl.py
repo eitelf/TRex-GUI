@@ -319,6 +319,9 @@ class STLAdapter(TrexAdapter):
     def _all_ports(self) -> list[int]:
         return list(range(self._c().get_port_count()))
 
+    #: service mode is set per port (STL); ASTF sets it for the whole server (#29)
+    service_mode_per_port = True
+
     # overridden by the ASTF adapter (#8)
     def _load_api(self) -> Any:
         return load_stl_api(self._client_path)
@@ -586,7 +589,8 @@ class STLAdapter(TrexAdapter):
                 continue
             if not (port.is_service_mode_on() or port.is_service_filtered_mode_on()):
                 c.set_service_mode(ports=[pid], enabled=False, filtered=True, mask=_NO_TCP_UDP_MASK)
-                d.by_us.add(pid)
+                # ASTF switches service mode for the whole server at once (#29)
+                d.by_us.update([pid] if self.service_mode_per_port else all_ports)
             d.active.add(pid)
             d.note.pop(pid, None)
         self._discovery_capture(now)
@@ -614,10 +618,15 @@ class STLAdapter(TrexAdapter):
             )
             d.capture_id, d.capture_ports = cap["id"], set(d.active)
             d.advertised.clear()  # new capture: advertise now, so peers answer into it
+            d.fast = dict.fromkeys(d.active, lldp.FAST_COUNT)
 
     def _discovery_advertise(self, now: float) -> None:
         c, d = self._c(), self._disc
-        due = [p for p in sorted(d.active) if now - d.advertised.get(p, 0) >= d.interval]
+
+        def interval(p: int) -> float:
+            return lldp.FAST_INTERVAL if d.fast.get(p, 0) > 0 else d.interval
+
+        due = [p for p in sorted(d.active) if now - d.advertised.get(p, 0) >= interval(p)]
         if not due:
             return
         infos = dict(zip(due, c.get_port_info(ports=due), strict=True))
@@ -639,10 +648,12 @@ class STLAdapter(TrexAdapter):
             )
             # PacketBuffer without port MACs: keep the LLDP/CDP multicast destination
             c.push_packets(
-                [self._api.PacketBuffer(f, port_src=False, port_dst=False) for f in frames],
+                [_packet_buffer()(f, port_src=False, port_dst=False) for f in frames],
                 ports=[pid],
             )
             d.advertised[pid] = now
+            if d.fast.get(pid, 0) > 0:
+                d.fast[pid] -= 1
 
     def _discovery_off(self, ports: Sequence[int]) -> None:
         """Stop discovery on ports: stop the capture first (TRex keeps a port in service mode
@@ -652,6 +663,7 @@ class STLAdapter(TrexAdapter):
         for pid in ports:
             d.active.discard(pid)
             d.advertised.pop(pid, None)
+            d.fast.pop(pid, None)
             d.note.pop(pid, None)
             d.table.clear(pid)
         if d.capture_id is not None and d.capture_ports != d.active:
@@ -661,15 +673,23 @@ class STLAdapter(TrexAdapter):
                 except Exception as e:  # already gone (reset/release by someone else)
                     log.debug("stopping the discovery capture: %r", e)
             d.capture_id, d.capture_ports = None, set()
-        for pid in ports:
-            if pid in d.by_us and c is not None:
-                try:
-                    port = c.get_port(pid)
-                    if port.is_acquired() and port.is_service_filtered_mode_on():
-                        c.set_service_mode(ports=[pid], enabled=False, filtered=False)
-                except Exception as e:
-                    log.warning("port %s: leaving the discovery service mode failed: %r", pid, e)
-            d.by_us.discard(pid)
+        if self.service_mode_per_port:
+            leave = [pid for pid in ports if pid in d.by_us]
+            d.by_us.difference_update(ports)
+        elif not d.active and d.by_us:
+            # server-wide mode (ASTF): leave it only when no port uses discovery any more
+            leave, d.by_us = [min(d.by_us)], set()
+        else:
+            leave = []
+        for pid in leave:
+            if c is None:
+                break
+            try:
+                port = c.get_port(pid)
+                if port.is_acquired() and port.is_service_filtered_mode_on():
+                    c.set_service_mode(ports=[pid], enabled=False, filtered=False)
+            except Exception as e:
+                log.warning("port %s: leaving the discovery service mode failed: %r", pid, e)
 
 
 _NO_TCP_UDP_MASK = 1  # trex.common.trex_client.NO_TCP_UDP_MASK
@@ -684,6 +704,7 @@ class _DiscoveryState:
         self.by_us: set[int] = set()  # ports put into filtered service mode by discovery
         self.note: dict[int, str] = {}
         self.advertised: dict[int, float] = {}
+        self.fast: dict[int, int] = {}  # fast-start advertisements left per port
         self.capture_id: int | None = None
         self.capture_ports: set[int] = set()
         self.identity = DiscoveryIdentity()
@@ -706,3 +727,11 @@ def _mode_mismatch(exc: Exception) -> str | None:
     "ASTF" (verified on v3.08)."""
     m = re.search(r"server RPC configuration:\s*'(\w+)'", str(exc))
     return m.group(1).upper() if m else None
+
+
+def _packet_buffer() -> Any:
+    """``PacketBuffer`` of the official client (trex.common.trex_client): the STL API exports
+    it, the ASTF API doesn't, so take it from the shared module for both modes (#29)."""
+    import importlib
+
+    return importlib.import_module("trex.common.trex_client").PacketBuffer

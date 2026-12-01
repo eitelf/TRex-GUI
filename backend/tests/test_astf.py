@@ -181,3 +181,126 @@ def test_seed_servers_added_when_missing(tmp_path):
     )
     names = sorted(e.name for e in app.state.store.list())
     assert names == ["Demo ASTF", "Demo STL"]
+
+
+# --- #28: ASTF stats must not depend on acquired ports -------------------------------------
+class _StubAstfClient:
+    """Mimics the ASTF client: without ports, get_stats uses the acquired ones (none here)."""
+
+    def __init__(self):
+        self.pushed: list[tuple[int, int]] = []
+        self.service_calls: list[dict] = []
+        self.filtered = {0: False, 1: False}
+
+    def is_connected(self):
+        return True
+
+    def get_port_count(self):
+        return 2
+
+    def get_profiles_state(self):
+        return {"_": "STATE_IDLE"}
+
+    def get_stats(self, ports=None):
+        if not ports:
+            raise RuntimeError("action requires at least one port")
+        return RAW
+
+
+def test_astf_stats_without_acquired_ports():
+    from trex_gui.adapter.astf import ASTFAdapter
+
+    a = ASTFAdapter()
+    a._client = _StubAstfClient()
+    assert a.get_astf_stats().client.connects == 33  # all ports asked for explicitly
+
+
+# --- #29: LLDP/CDP on ASTF: fast start, server-wide service mode ---------------------------
+class _StubPort:
+    def __init__(self, client, pid):
+        self.c, self.pid = client, pid
+
+    def is_acquired(self):
+        return True
+
+    def is_service_mode_on(self):
+        return False
+
+    def is_service_filtered_mode_on(self):
+        return self.c.filtered[self.pid]
+
+
+class _StubDiscoveryClient(_StubAstfClient):
+    def get_port(self, pid):
+        return _StubPort(self, pid)
+
+    def set_service_mode(self, ports, enabled, filtered, mask=None):
+        self.service_calls.append({"ports": ports, "filtered": filtered})
+        for p in self.filtered:  # ASTF: one switch for the whole server
+            self.filtered[p] = filtered
+
+    def get_capture_status(self):
+        return {7: {}} if getattr(self, "capturing", False) else {}
+
+    def start_capture(self, **kw):
+        self.capturing = True
+        return {"id": 7}
+
+    def stop_capture(self, cid):
+        self.capturing = False
+
+    def fetch_capture_packets(self, cid, out, pkt_count=1000):
+        pass
+
+    def get_port_info(self, ports):
+        return [{"src_mac": f"02:00:00:00:00:0{p}"} for p in ports]
+
+    def get_server_version(self):
+        return {"version": "v3.08"}
+
+    def push_packets(self, pkts, ports):
+        self.pushed.append((ports[0], len(pkts)))
+
+
+def _astf_with_stub(monkeypatch):
+    from trex_gui.adapter import astf, stl
+
+    monkeypatch.setattr(stl, "_packet_buffer", lambda: lambda f, **kw: f)
+    a = astf.ASTFAdapter()
+    a._client = _StubDiscoveryClient()
+    return a
+
+
+def test_astf_discovery_fast_start_then_every_30s(monkeypatch):
+    from trex_gui.adapter import DiscoveryIdentity, stl
+
+    clock = [1000.0]
+    monkeypatch.setattr(stl.time, "time", lambda: clock[0])
+    a = _astf_with_stub(monkeypatch)
+    ident = DiscoveryIdentity(system_name="Lab")
+    sent = []
+    for _ in range(8):  # one bridge tick every 2 s
+        a.sync_discovery([0, 1], ident)
+        sent.append(len(a._client.pushed))
+        clock[0] += 2
+    # 4 fast-start advertisements per port (LLDP + CDP each), then quiet until 30 s
+    assert sent == [2, 4, 6, 8, 8, 8, 8, 8]
+    assert all(n == 2 for _, n in a._client.pushed)  # one LLDP + one CDP frame
+    clock[0] += 30
+    a.sync_discovery([0, 1], ident)
+    assert len(a._client.pushed) == 10
+
+
+def test_astf_service_mode_is_server_wide(monkeypatch):
+    from trex_gui.adapter import DiscoveryIdentity
+
+    a = _astf_with_stub(monkeypatch)
+    c = a._client
+    ident = DiscoveryIdentity()
+    a.sync_discovery([0, 1], ident)
+    assert c.service_calls == [{"ports": [0], "filtered": True}]  # one call covers both
+    a.sync_discovery([1], ident)  # port 0 off, port 1 still on: mode must stay
+    assert c.filtered == {0: True, 1: True} and len(c.service_calls) == 1
+    a.sync_discovery([], ident)  # last one off: leave the mode we set
+    assert c.filtered == {0: False, 1: False}
+    assert c.service_calls[-1]["filtered"] is False

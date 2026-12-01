@@ -65,6 +65,53 @@ def wait_for(fn, timeout=60.0):
     return last
 
 
+# Runs first in this file, on a link without earlier ASTF traffic: the emulated memif link
+# of the test image can replay old frames after ASTF traffic and then drop new ones (D-026).
+@pytest.mark.skipif(ASTF_DIR is None, reason="no astf/ examples next to the client")
+def test_lldp_cdp_on_astf_while_http_runs(bridge):
+    """#29: ports 0 and 1 (looped) see each other via LLDP and CDP; flows still run."""
+    c, sid = bridge
+    for p in (0, 1):
+        r = c.put(f"/api/servers/{sid}/ports/{p}/settings", json={"discovery": True})
+        assert r.status_code == 200, r.text
+
+    def ours(port: dict, peer: int) -> set[str]:
+        """Protocols seen from *this* run's peer port. The emulated memif link of the test
+        image can replay frames from earlier runs, so other neighbors may show up as well."""
+        return {
+            n["protocol"]
+            for n in port["neighbors"]
+            if n["system_name"] == "IT ASTF" and n["port_id"] == f"Port {peer}"
+        }
+
+    def neighbors():
+        ports = {p["port_id"]: p for p in c.get(f"/api/servers/{sid}/ports").json()}
+        ok = ours(ports[0], 1) == {"LLDP", "CDP"} and ours(ports[1], 0) == {"LLDP", "CDP"}
+        return ports if ok else None
+
+    ports = wait_for(neighbors, 75)  # fast start, else the 30 s re-advertisement
+    assert ports, "no LLDP/CDP neighbors from this run on the ASTF server"
+    assert ports[0]["discovery_note"] is None and ports[1]["discovery_note"] is None
+
+    profile = str(ASTF_DIR / "http_simple.py")
+    assert (
+        c.post(
+            f"/api/servers/{sid}/traffic/profile", json={"path": profile, "ports": [0, 1]}
+        ).status_code
+        == 204
+    )
+    assert c.post(f"/api/servers/{sid}/astf/start", json={"mult": 20}).status_code == 204
+    flowing = wait_for(
+        lambda: c.get(f"/api/servers/{sid}/astf/stats").json()["server"]["connects"] > 0
+    )
+    assert flowing, "no HTTP flows while discovery is on"
+    assert c.post(f"/api/servers/{sid}/traffic/stop", json={"ports": [0, 1]}).status_code == 204
+    for p in (0, 1):
+        c.put(f"/api/servers/{sid}/ports/{p}/settings", json={"discovery": False})
+    ports = {p["port_id"]: p for p in c.get(f"/api/servers/{sid}/ports").json()}
+    assert ports[0]["neighbors"] == [] and not ports[0]["discovery"]
+
+
 @pytest.mark.skipif(ASTF_DIR is None, reason="no astf/ examples next to the client")
 def test_http_flows_latency_update_stop(bridge):
     c, sid = bridge
@@ -109,3 +156,24 @@ def test_bad_profile_is_a_clear_error(bridge, tmp_path):
     bad.write_text("def register():\n    raise ValueError('nope')\n", encoding="utf-8")
     r = c.post(f"/api/servers/{sid}/traffic/profile", json={"path": str(bad), "ports": [0, 1]})
     assert r.status_code == 422 and r.json()["code"] == "invalid_profile"
+
+
+def test_stats_without_acquired_ports():
+    """#28: right after connecting (nothing acquired) ASTF stats work, no error per poll."""
+    host, rpc, asyn = SERVER.split(":")
+    from trex_gui.adapter import ConnectionConfig
+
+    a = ASTFAdapter()
+    a.connect(
+        ConnectionConfig(
+            host=host,
+            sync_port=int(rpc),
+            async_port=int(asyn),
+            username="it-astf-ro",
+            sync_timeout=10,
+        )
+    )
+    try:
+        assert a.get_astf_stats().profile_state in ("idle", "loaded", "transmitting", "busy")
+    finally:
+        a.disconnect(stop_traffic=False, release_ports=False)

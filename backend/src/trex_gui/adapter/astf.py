@@ -27,7 +27,6 @@ from .models import (
     AstfStartRequest,
     AstfStats,
     ConnectionConfig,
-    DiscoveryIdentity,
     PgidStats,
     PortInfo,
     PortState,
@@ -114,6 +113,8 @@ def map_astf_stats(raw: Mapping[Any, Any], profile_state: str) -> AstfStats:
 
 class ASTFAdapter(STLAdapter):
     mode = "ASTF"
+    # LLDP/CDP (#29) is inherited from the STL adapter; only the service mode differs
+    service_mode_per_port = False
 
     def _load_api(self) -> Any:
         return load_astf_api(self._client_path)
@@ -275,13 +276,10 @@ class ASTFAdapter(STLAdapter):
     # --- telemetry ----------------------------------------------------------------------
     @_translated
     def get_astf_stats(self) -> AstfStats:
-        return map_astf_stats(self._c().get_stats(), self._profile_state())
+        # all ports explicitly: without ports the client uses the *acquired* ones and fails with
+        # "action requires at least one port" until a port is acquired (#28)
+        c = self._c()
+        return map_astf_stats(c.get_stats(ports=self._all_ports()), self._profile_state())
 
     def get_pgid_stats(self) -> PgidStats:
         return PgidStats(timestamp=time.time())  # ASTF has no packet groups
-
-    # --- LLDP/CDP (#26) is STL-only for now ---------------------------------------------
-    def sync_discovery(self, ports: Sequence[int], identity: DiscoveryIdentity) -> None:
-        d = self._disc
-        d.wanted = set(ports)
-        d.note = {p: "LLDP/CDP is available on STL servers only" for p in ports}
