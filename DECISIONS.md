@@ -525,7 +525,7 @@ Status values: `Accepted` · `Proposed` (awaiting user confirmation) · `Superse
   server (the bridge) is supported on **Linux** only, like TRex itself: installed as a
   systemd service or run in Docker (TRex-Demo). The docs describe Linux only.
 - **CI:** the backend, frontend and TRex-client jobs run on `ubuntu-latest` only (was Ubuntu,
-  macOS and Windows: 18 jobs, now 8). The Python versions stay (3.10 and 3.13/3.14).
+  macOS and Windows: 18 jobs, now 7). The Python versions stay (3.10 and 3.13/3.14).
 - **Code:** the existing compatibility shims for non-Linux hosts (scapy arch stubs, D-017;
   drive-letter-safe paths) stay. Removing them would cost work and gain nothing, and they
   keep local development on a Windows machine possible. They are no longer tested or
