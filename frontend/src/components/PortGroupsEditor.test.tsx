@@ -1,84 +1,133 @@
-// Issue #21: port groups (source + destination), stored with the server entry.
+// Issues #21, #23: port groups of one or more source -> destination pairs, stored per server.
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import App from "../App";
+import type { PortGroup } from "../api/types";
+import {
+  groupDirections,
+  groupProblems,
+  pairs,
+  pairsText,
+  roleOf,
+  txPorts,
+  ungroupedPorts,
+} from "../lib/portGroups";
 import { apiError, installFakeBridge, port, SERVER, serverState } from "../test/fakeBridge";
-import { groupProblems, ungroupedPorts } from "./PortGroupsEditor";
 
 const FOUR = { ...SERVER, port_count: 4 };
+const g = (name: string, src: number[], dst: number[], bidirectional = true): PortGroup => ({
+  name,
+  src,
+  dst,
+  bidirectional,
+});
 
-async function renderFour() {
+async function renderFour(groups: PortGroup[] | null = null) {
   const bridge = installFakeBridge({
     ports: [port(0), port(1), port(2), port(3)],
-    servers: [serverState({ connected: true, info: FOUR })],
+    servers: [serverState({ connected: true, info: FOUR, port_groups: groups })],
   });
   render(<App />);
   const card = within(await screen.findByRole("region", { name: "Port groups" }));
   return { bridge, card };
 }
 
-describe("port groups (#21)", () => {
+describe("port groups (#21, #23)", () => {
   beforeEach(() => {
     localStorage.clear();
     window.location.hash = "#/traffic";
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it("validation helpers", () => {
-    const g = (name: string, src: number, dst: number) => ({ name, src, dst, bidirectional: true });
-    expect(groupProblems([g("A", 0, 1), g("B", 2, 3)], [0, 1, 2, 3])).toEqual([]);
-    expect(groupProblems([g("A", 0, 0)], [0, 1])).toEqual([
-      '"A": source and destination must be different ports.',
+  it("pair helpers: src[i] pairs with dst[i]", () => {
+    const all = g("All", [0, 3], [1, 2]);
+    expect(pairs(all)).toEqual([
+      [0, 1],
+      [3, 2],
     ]);
-    expect(groupProblems([g("A", 0, 1), g("a", 1, 2)], [0, 1, 2])).toEqual([
+    expect(pairsText(all)).toBe("0 → 1, 3 → 2");
+    expect(txPorts(all)).toEqual([0, 3, 1, 2]);
+    expect(txPorts({ ...all, bidirectional: false })).toEqual([0, 3]);
+    expect(groupDirections(all)).toEqual({ 0: 0, 3: 0, 1: 1, 2: 1 });
+    expect(roleOf([all], 2)).toEqual({ group: all, role: "destination", partner: 3 });
+    expect(roleOf([all], 7)).toBeNull();
+  });
+
+  it("validation: never a group without source/destination or with uneven counts", () => {
+    const ids = [0, 1, 2, 3];
+    expect(groupProblems([g("A", [0], [1]), g("B", [2], [3])], ids)).toEqual([]);
+    expect(groupProblems([g("A", [0, 2], [1, 3])], ids)).toEqual([]);
+    expect(groupProblems([g("A", [0], [0])], ids)).toContain(
+      '"A": source and destination must be different ports.',
+    );
+    expect(groupProblems([g("A", [], [1])], ids)).toContain(
+      '"A": needs at least one source and one destination port.',
+    );
+    expect(groupProblems([g("A", [0, 2], [1])], ids)).toContain(
+      '"A": needs as many destination ports as source ports.',
+    );
+    expect(groupProblems([g("A", [0], [1]), g("a", [1], [2])], ids)).toEqual([
       'Duplicate group name "a".',
       'Port 1 is in "A" and "a"; a port can be in one group only.',
     ]);
-    expect(groupProblems([g(" ", 0, 5)], [0, 1])).toEqual([
+    expect(groupProblems([g(" ", [0], [5])], [0, 1])).toEqual([
       "Every group needs a name.",
       '"(unnamed)": port 5 does not exist.',
     ]);
-    expect(ungroupedPorts([port(0), port(1), port(2)], [g("A", 0, 1)])).toEqual([2]);
+    expect(ungroupedPorts([0, 1, 2], [g("A", [0], [1])])).toEqual([2]);
   });
 
-  it("shows TRex's default pairs and one traffic card per group", async () => {
+  it("lists groups with source/destination ports and shows each port's role", async () => {
     const { card } = await renderFour();
     expect(card.getByText(/Using TRex's default pairs/)).toBeInTheDocument();
-    expect(card.getByTestId("group-Ports 0↔1")).toHaveTextContent("Port 0Port 1Both directions");
-    expect(card.getByTestId("group-Ports 2↔3")).toBeInTheDocument();
+    const cells = within(card.getByTestId("group-Ports 0↔1"))
+      .getAllByRole("cell")
+      .map((c) => c.textContent);
+    expect(cells).toEqual(["Ports 0↔1", "0", "1", "0 → 1", "Both directions"]);
     expect(screen.getByRole("region", { name: "Traffic Ports 0↔1" })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Traffic Ports 2↔3" })).toBeInTheDocument();
+    expect(screen.getByTestId("role-0")).toHaveTextContent("Ports 0↔1 · source → 1");
+    expect(screen.getByTestId("role-3")).toHaveTextContent("Ports 2↔3 · destination ← 2");
   });
 
-  it("edits groups (source, destination, direction) and saves them on the GUI server", async () => {
+  it("maps several ports into one group (pairs by order) and saves it per server", async () => {
     const { bridge, card } = await renderFour();
     fireEvent.click(card.getByRole("button", { name: "Edit groups" }));
     fireEvent.click(card.getByRole("button", { name: "Remove group Ports 2↔3" }));
-    fireEvent.click(card.getByRole("button", { name: "Add group" }));
-    fireEvent.change(card.getByLabelText("Name of group 2"), { target: { value: "Uplink" } });
-    fireEvent.change(card.getByLabelText("Source port of group 2"), { target: { value: "3" } });
-    fireEvent.change(card.getByLabelText("Destination port of group 2"), { target: { value: "2" } });
-    fireEvent.change(card.getByLabelText("Direction of group 2"), { target: { value: "one" } });
+    // ports 2 and 3 are free again: add them as a second pair of group 1, reversed
+    fireEvent.click(card.getByRole("button", { name: "Add pair to group 1" }));
+    fireEvent.change(card.getByLabelText("Source port of group 1 pair 2"), { target: { value: "3" } });
+    fireEvent.change(card.getByLabelText("Destination port of group 1 pair 2"), {
+      target: { value: "2" },
+    });
+    fireEvent.change(card.getByLabelText("Name of group 1"), { target: { value: "All" } });
+    fireEvent.change(card.getByLabelText("Direction of group 1"), { target: { value: "one" } });
     fireEvent.click(card.getByRole("button", { name: "Save groups" }));
     await waitFor(() =>
       expect(bridge.callsTo("PUT", "/port-groups")[0]?.body).toEqual({
-        groups: [
-          { name: "Ports 0↔1", src: 0, dst: 1, bidirectional: true },
-          { name: "Uplink", src: 3, dst: 2, bidirectional: false },
-        ],
+        groups: [{ name: "All", src: [0, 3], dst: [1, 2], bidirectional: false }],
       }),
     );
-    expect(await screen.findByRole("region", { name: "Traffic Uplink" })).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "Traffic Ports 2↔3" })).not.toBeInTheDocument();
+    const traffic = await screen.findByRole("region", { name: "Traffic All" });
+    expect(within(traffic).getByTestId("group-summary-All")).toHaveTextContent(
+      "Source 0, 3 → destination 1, 2 (pairs 0 → 1, 3 → 2) · one direction",
+    );
+    expect(screen.getByTestId("role-3")).toHaveTextContent("All · source → 2");
     fireEvent.click(card.getByRole("button", { name: "Reset to TRex pairs" }));
-    await waitFor(() => expect(bridge.callsTo("PUT", "/port-groups")[1]?.body).toEqual({ groups: null }));
+    await waitFor(() =>
+      expect(bridge.callsTo("PUT", "/port-groups")[1]?.body).toEqual({ groups: null }),
+    );
   });
 
-  it("blocks invalid groups and shows ungrouped ports", async () => {
+  it("the last pair of a group can't be removed; invalid groups can't be saved", async () => {
     const { bridge, card } = await renderFour();
     fireEvent.click(card.getByRole("button", { name: "Edit groups" }));
-    fireEvent.change(card.getByLabelText("Destination port of group 1"), { target: { value: "0" } });
+    expect(card.getByRole("button", { name: "Remove pair 1 of group 1" })).toBeDisabled();
+    expect(card.getByRole("button", { name: "Add pair to group 1" })).toBeDisabled(); // no free ports
+    fireEvent.change(card.getByLabelText("Destination port of group 1 pair 1"), {
+      target: { value: "0" },
+    });
     expect(card.getByRole("list", { name: "Problems" })).toHaveTextContent(
       "source and destination must be different ports",
     );
@@ -88,6 +137,26 @@ describe("port groups (#21)", () => {
     fireEvent.click(card.getByRole("button", { name: "Remove group Ports 2↔3" }));
     expect(card.getByText(/Not in any group: ports 2, 3/)).toBeInTheDocument();
     expect(bridge.callsTo("PUT", "/port-groups")).toHaveLength(0);
+  });
+
+  it("a multi-pair group loads and starts on all its ports", async () => {
+    const mine = (id: number) => port(id, { acquired: true, owner: "me" });
+    const bridge = installFakeBridge({
+      ports: [mine(0), mine(1), mine(2), mine(3)],
+      servers: [
+        serverState({ connected: true, info: FOUR, port_groups: [g("All", [0, 2], [1, 3])] }),
+      ],
+    });
+    render(<App />);
+    const p = within(await screen.findByRole("region", { name: "Traffic All" }));
+    fireEvent.change(p.getByLabelText(/Profile file/), { target: { value: "/p/udp.py" } });
+    fireEvent.click(p.getByRole("button", { name: "Load profile" }));
+    await waitFor(() =>
+      expect(bridge.callsTo("POST", "/traffic/profile")[0]?.body).toMatchObject({
+        ports: [0, 2, 1, 3],
+        directions: { 0: 0, 2: 0, 1: 1, 3: 1 },
+      }),
+    );
   });
 
   it("shows the bridge's rejection", async () => {

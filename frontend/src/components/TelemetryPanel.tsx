@@ -321,59 +321,10 @@ export function TelemetryPanel({ stats, history, pgids, onClearStats, busy }: Pr
           </button>
         }
       >
-        <div className="table-wrap">
-          <table className="num" aria-label="Per-port statistics">
-            <thead>
-              <tr>
-                <th>Port</th>
-                <th>TX pps</th>
-                <th>RX pps</th>
-                <th>TX L2</th>
-                <th>TX L1</th>
-                <th>RX L2</th>
-                <th>RX L1</th>
-                <th>TX util</th>
-                <th>TX packets</th>
-                <th>RX packets</th>
-                <th>TX bytes</th>
-                <th>RX bytes</th>
-                <th>TX errors</th>
-                <th>RX errors</th>
-              </tr>
-            </thead>
-            <tbody>
-              {[
-                ...portIds.map((id) => [id, stats.ports[id]] as const),
-                ["Total", stats.total] as const,
-              ].map(([id, p]) => (
-                <tr key={id} className={id === "Total" ? "total-row" : undefined}>
-                  <td>
-                    {id !== "Total" && (
-                      <span
-                        className="swatch"
-                        style={{ background: portColor(portIds, id) }}
-                        aria-hidden="true"
-                      />
-                    )}{" "}
-                    {id}
-                  </td>
-                  <td>{formatRate(p.tx_pps, "pps")}</td>
-                  <td>{formatRate(p.rx_pps, "pps")}</td>
-                  <td>{formatRate(p.tx_bps, "bps")}</td>
-                  <td>{formatRate(p.tx_bps_l1, "bps")}</td>
-                  <td>{formatRate(p.rx_bps, "bps")}</td>
-                  <td>{formatRate(p.rx_bps_l1, "bps")}</td>
-                  <td>{id === "Total" ? "—" : `${p.tx_util.toFixed(2)} %`}</td>
-                  <td data-testid={`opackets-${id}`}>{formatCount(p.opackets)}</td>
-                  <td data-testid={`ipackets-${id}`}>{formatCount(p.ipackets)}</td>
-                  <td>{formatCount(p.obytes)}</td>
-                  <td>{formatCount(p.ibytes)}</td>
-                  <td className={p.oerrors ? "bad-text" : undefined}>{formatCount(p.oerrors)}</td>
-                  <td className={p.ierrors ? "bad-text" : undefined}>{formatCount(p.ierrors)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="counter-grid">
+          {COUNTER_TABLES.map((t) => (
+            <CounterTable key={t.title} spec={t} portIds={portIds} stats={stats} />
+          ))}
         </div>
       </Card>
 
@@ -383,6 +334,119 @@ export function TelemetryPanel({ stats, history, pgids, onClearStats, busy }: Pr
       >
         <PgidSection pgids={pgids} />
       </Card>
+    </div>
+  );
+}
+
+/** Per-port counters split into small tables, TX and RX side by side (#22). */
+interface CounterSpec {
+  title: string;
+  /** columns after "Port": label, value, optional test id prefix */
+  cols: {
+    label: string;
+    get: (p: PortStats, total: boolean) => string;
+    testId?: string;
+    bad?: (p: PortStats) => boolean;
+  }[];
+}
+
+const COUNTER_TABLES: CounterSpec[] = [
+  {
+    title: "Packet rate",
+    cols: [
+      { label: "TX", get: (p) => formatRate(p.tx_pps, "pps") },
+      { label: "RX", get: (p) => formatRate(p.rx_pps, "pps") },
+    ],
+  },
+  {
+    title: "Bit rate L1 (on the wire)",
+    cols: [
+      { label: "TX", get: (p) => formatRate(p.tx_bps_l1, "bps") },
+      { label: "RX", get: (p) => formatRate(p.rx_bps_l1, "bps") },
+      { label: "TX util", get: (p, total) => (total ? "—" : `${p.tx_util.toFixed(2)} %`) },
+    ],
+  },
+  {
+    title: "Bit rate L2 (frames)",
+    cols: [
+      { label: "TX", get: (p) => formatRate(p.tx_bps, "bps") },
+      { label: "RX", get: (p) => formatRate(p.rx_bps, "bps") },
+    ],
+  },
+  {
+    title: "Packets",
+    cols: [
+      { label: "TX", get: (p) => formatCount(p.opackets), testId: "opackets" },
+      { label: "RX", get: (p) => formatCount(p.ipackets), testId: "ipackets" },
+    ],
+  },
+  {
+    title: "Bytes",
+    cols: [
+      { label: "TX", get: (p) => formatCount(p.obytes), testId: "obytes" },
+      { label: "RX", get: (p) => formatCount(p.ibytes), testId: "ibytes" },
+    ],
+  },
+  {
+    title: "Error counters",
+    cols: [
+      { label: "TX", get: (p) => formatCount(p.oerrors), bad: (p) => p.oerrors > 0 },
+      { label: "RX", get: (p) => formatCount(p.ierrors), bad: (p) => p.ierrors > 0 },
+    ],
+  },
+];
+
+function CounterTable({
+  spec,
+  portIds,
+  stats,
+}: {
+  spec: CounterSpec;
+  portIds: string[];
+  stats: StatsSnapshot;
+}) {
+  const rows = [
+    ...portIds.map((id) => [id, stats.ports[id]] as const),
+    ["Total", stats.total] as const,
+  ].filter((r): r is readonly [string, PortStats] => r[1] !== undefined);
+  return (
+    <div className="table-wrap counter-table">
+      <table className="num" aria-label={spec.title}>
+        <caption>{spec.title}</caption>
+        <thead>
+          <tr>
+            <th>Port</th>
+            {spec.cols.map((c) => (
+              <th key={c.label}>{c.label}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(([id, p]) => (
+            <tr key={id} className={id === "Total" ? "total-row" : undefined}>
+              <td>
+                {id !== "Total" && (
+                  <span
+                    className="swatch"
+                    style={{ background: portColor(portIds, id) }}
+                    aria-hidden="true"
+                  />
+                )}{" "}
+                {id}
+              </td>
+              {spec.cols.map((c) => (
+                <td
+                  key={c.label}
+                  data-testid={c.testId ? `${c.testId}-${id}` : undefined}
+                  className={c.bad?.(p) ? "bad-text" : undefined}
+                >
+                  {c.get(p, id === "Total")}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }

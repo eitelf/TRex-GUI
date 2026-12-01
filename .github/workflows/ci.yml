@@ -105,6 +105,14 @@ jobs:
           E2E_PYTHON: python
           TREX_CLIENT_PATH: ${{ github.workspace }}/.trex-client
         run: npm run e2e
+      - name: Playwright traces of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-test-results
+          path: frontend/test-results
+          retention-days: 7
+          if-no-files-found: ignore
       - name: TRex logs
         if: always()
         run: |

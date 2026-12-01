@@ -3,7 +3,11 @@
 # container stops, and Docker's restart policy (unless-stopped) brings both back.
 set -u
 cd "${TREX_DIR:-/opt/trex}"
-./t-rex-64 -i --software -c 1 --iom 0 --cfg /etc/trex_cfg.yaml &
+# TREX_PORTS=4 (default): two loopback pairs 0<->1 and 2<->3, so port groups (#21, #23) and
+# parallel profiles can be tried; 2 = one pair.
+CFG=/etc/trex_cfg.yaml
+[ "${TREX_PORTS:-4}" = "4" ] && CFG=/etc/trex_cfg_4.yaml
+./t-rex-64 -i --software -c 1 --iom 0 --cfg "$CFG" &
 trex=$!
 /opt/trex-gui/venv/bin/trex-gui &
 gui=$!

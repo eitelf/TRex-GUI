@@ -42,6 +42,13 @@ silently drifting.
 - Page names: **Server, Traffic Profile, Telemetry, Logs** ("Traffic" renamed to "Traffic
   Profile" on 2026-11-29, #19; the URL stays `#/traffic`).
 
+- **Port groups** (#21, #23): TRex pairs are the default; groups are defined **per server**;
+  a group may hold several pairs, **paired by order**; never a group without source or
+  destination, never uneven counts (stated 2026-11-29 / 2026-12-01).
+- Per-port counters: **small tables, TX and RX side by side**, not one wide table (#22,
+  2026-12-01).
+- **TRex-Demo runs 4 ports** so groups and parallel profiles can be tried (2026-12-01).
+
 ## Testing depth
 - Proposed (not objected to): unit + contract tests on every PR across all 3 OSes;
   integration tests against TRex in Docker in a Linux CI job.

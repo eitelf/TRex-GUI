@@ -26,13 +26,29 @@ FILE_VERSION = 1
 
 
 class PortGroup(BaseModel):
-    """A test pair (#21): the source port sends the profile's forward direction (0); with
-    ``bidirectional`` the destination port sends the reverse direction (1) as well."""
+    """Ports that test together (#21, #23): ``src[i]`` is paired with ``dst[i]`` (by order).
+    The source ports send the profile's forward direction (0); with ``bidirectional`` the
+    destination ports send the reverse direction (1) as well."""
 
     name: str = Field(min_length=1, max_length=64)
-    src: int = Field(ge=0, le=255)
-    dst: int = Field(ge=0, le=255)
+    src: list[int] = Field(min_length=1, max_length=64, description="source ports, in pair order")
+    dst: list[int] = Field(
+        min_length=1, max_length=64, description="destination ports; dst[i] pairs with src[i]"
+    )
     bidirectional: bool = True
+
+    @field_validator("src", "dst", mode="before")
+    @classmethod
+    def _one_port_is_a_list(cls, v: object) -> object:
+        return [v] if isinstance(v, int) else v  # servers.json from #21 stored single ports
+
+    @field_validator("src", "dst")
+    @classmethod
+    def _port_range(cls, v: list[int]) -> list[int]:
+        for p in v:
+            if not 0 <= p <= 255:
+                raise ValueError(f"port {p} is out of range 0..255")
+        return v
 
     @field_validator("name")
     @classmethod
@@ -43,16 +59,30 @@ class PortGroup(BaseModel):
         return v
 
     @model_validator(mode="after")
-    def _two_ports(self) -> PortGroup:
-        if self.src == self.dst:
-            raise ValueError("source and destination must be different ports")
+    def _pairs(self) -> PortGroup:
+        if len(self.src) != len(self.dst):
+            raise ValueError(
+                f"needs as many destination ports as source ports ({len(self.src)} source, "
+                f"{len(self.dst)} destination)"
+            )
+        ports = self.src + self.dst
+        if len(set(ports)) != len(ports):
+            raise ValueError("a port can appear only once in a group")
         return self
+
+    @property
+    def pairs(self) -> list[tuple[int, int]]:
+        return list(zip(self.src, self.dst, strict=True))
+
+    @property
+    def ports(self) -> list[int]:
+        return self.src + self.dst
 
 
 def default_port_groups(port_count: int) -> list[PortGroup]:
     """TRex's pairs: 0<->1, 2<->3, ... (an odd last port stays ungrouped)."""
     return [
-        PortGroup(name=f"Ports {i}\u2194{i + 1}", src=i, dst=i + 1)
+        PortGroup(name=f"Ports {i}↔{i + 1}", src=[i], dst=[i + 1])
         for i in range(0, port_count - 1, 2)
     ]
 
@@ -66,7 +96,7 @@ def check_port_groups(groups: list[PortGroup], port_count: int | None) -> None:
         if key in names:
             raise PortGroupError(f"duplicate group name {g.name!r}")
         names.add(key)
-        for port in (g.src, g.dst):
+        for port in g.ports:
             if port in used:
                 raise PortGroupError(f"port {port} is already in group {used[port]!r}")
             if port_count is not None and port >= port_count:

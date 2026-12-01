@@ -33,7 +33,7 @@ describe("STL traffic control per port group (#7, #21)", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it("txPorts / groupDirections: source forward, destination reverse", () => {
-    const g = { name: "g", src: 3, dst: 2, bidirectional: true };
+    const g = { name: "g", src: [3], dst: [2], bidirectional: true };
     expect(txPorts(g)).toEqual([3, 2]);
     expect(txPorts({ ...g, bidirectional: false })).toEqual([3]);
     expect(groupDirections(g)).toEqual({ 3: 0, 2: 1 });
@@ -48,7 +48,7 @@ describe("STL traffic control per port group (#7, #21)", () => {
       expect(p.getByRole("button", { name })).toBeDisabled();
       expect(p.getByRole("button", { name })).toHaveAttribute(
         "title",
-        "Acquire both ports of the group first (port 0 and port 1)",
+        "Acquire all ports of the group first (port 0, port 1)",
       );
     }
     fireEvent.click(p.getByRole("button", { name: "Acquire group" }));
@@ -84,11 +84,11 @@ describe("STL traffic control per port group (#7, #21)", () => {
   });
 
   it("one-direction group: only the source sends", async () => {
-    const g = [{ name: "A", src: 1, dst: 0, bidirectional: false }];
+    const g = [{ name: "A", src: [1], dst: [0], bidirectional: false }];
     const bridge = await renderWith([mine(0), mine(1, { state: "streams", stream_count: 1 })], g);
     const p = await panel("Traffic A");
     expect(p.getByTestId("group-summary-A")).toHaveTextContent(
-      "Source port 1 → destination port 0 · one direction",
+      "Source 1 → destination 0 (pairs 1 → 0) · one direction",
     );
     fireEvent.change(p.getByLabelText(/Profile file/), { target: { value: "/p/udp.py" } });
     fireEvent.click(p.getByRole("button", { name: "Load profile" }));

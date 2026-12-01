@@ -463,3 +463,23 @@ Status values: `Accepted` · `Proposed` (awaiting user confirmation) · `Superse
 - **Rejected:** per-browser groups (not central); a port in several groups (ownership and
   stop would conflict); keeping the port-number rule `port_id % 2` for custom groups (with
   group 3→2 the source would send the reverse direction).
+
+## D-022 — Port groups of several pairs; counters split by quantity; 4-port demo (#22, #23, #24)
+- **Date:** 2026-12-01 · **Status:** Accepted (user answers). Extends D-021.
+- **#23, several ports per group:** `src` and `dst` are now **lists of the same length**,
+  paired **by order** (`src[i]` → `dst[i]`; user's choice over explicit pair objects). A
+  group has at least one pair. A port appears at most once in a group and in at most one
+  group. One profile runs on the whole group: sources get direction 0, destinations get 1.
+  The editor works in pair rows, so the counts can't get uneven; the last pair of a group
+  can't be removed, and the bridge rejects empty or uneven lists (HTTP 422). Single ports in
+  `servers.json` written by #21 are read as one-element lists. Groups stay **per server**.
+  The ports table shows each port's group and role ("source → 1", "destination ← 0"), and
+  the group list shows the sources, destinations and pairs.
+- **#22, counters:** the per-port counters table is split into six small tables (packet
+  rate, L1 bit rate with TX utilization, L2 bit rate, packets, bytes, error counters). Each
+  table has Port | TX | RX, so the matching TX and RX values sit side by side.
+- **#24, multiple streams:** user confirmed this is covered by #21: each group has its own
+  traffic card and runs its own profile at the same time as the others. TRex-Demo now
+  defaults to **4 ports** (`TREX_DEMO_PORTS`, 2 or 4) so this can be tried locally.
+- **Rejected:** explicit pair objects in the API (the order-based lists were chosen); one
+  wide counter table with column groups (still too much per row).

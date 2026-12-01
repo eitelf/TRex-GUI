@@ -4,10 +4,11 @@
 
 /** A test pair (#21): source sends the profile forward (direction 0); with bidirectional the
  *  destination sends the reverse (direction 1) too. */
+/** Ports that test together (#21, #23): src[i] is paired with dst[i]; equal counts. */
 export interface PortGroup {
   name: string;
-  src: number;
-  dst: number;
+  src: number[];
+  dst: number[];
   bidirectional: boolean;
 }
 

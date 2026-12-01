@@ -406,6 +406,8 @@ tr.selected td {
 .overlay {
   position: fixed;
   inset: 0;
+  /* above positioned content later in the page (e.g. .table-wrap), or dialogs get covered */
+  z-index: 100;
   background: rgb(0 0 0 / 45%);
   display: grid;
   place-items: center;
@@ -937,4 +939,17 @@ a {
 
 .chart-controls {
   margin-bottom: 4px;
+}
+
+/* --- per-port counters split by quantity, TX/RX side by side (#22) --------------------- */
+.counter-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
+  gap: 12px;
+}
+
+.counter-table caption {
+  text-align: left;
+  font-weight: 600;
+  padding: 0 0 4px;
 }

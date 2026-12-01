@@ -40,7 +40,7 @@ export const SRV = "srv1";
 export function defaultPairs(portCount: number): PortGroup[] {
   const out: PortGroup[] = [];
   for (let i = 0; i + 1 < portCount; i += 2)
-    out.push({ name: `Ports ${i}\u2194${i + 1}`, src: i, dst: i + 1, bidirectional: true });
+    out.push({ name: `Ports ${i}\u2194${i + 1}`, src: [i], dst: [i + 1], bidirectional: true });
   return out;
 }
 

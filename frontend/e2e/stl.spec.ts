@@ -89,8 +89,8 @@ async function openPage(page: Page, name: keyof typeof PAGE_IDS) {
 async function useGroup(scope: Page | Locator, o: { src?: number; dst?: number; both: boolean }) {
   const card = scope.getByRole("region", { name: "Port groups", exact: true });
   await card.getByRole("button", { name: "Edit groups" }).click();
-  await card.getByLabel("Source port of group 1").selectOption(String(o.src ?? 0));
-  await card.getByLabel("Destination port of group 1").selectOption(String(o.dst ?? 1));
+  await card.getByLabel("Source port of group 1 pair 1").selectOption(String(o.src ?? 0));
+  await card.getByLabel("Destination port of group 1 pair 1").selectOption(String(o.dst ?? 1));
   await card.getByLabel("Direction of group 1").selectOption(o.both ? "both" : "one");
   await card.getByRole("button", { name: "Save groups" }).click();
   await expect(card.getByRole("button", { name: "Edit groups" })).toBeVisible();
@@ -408,7 +408,7 @@ test("central dashboard: two TRex servers, one view by default, several on reque
 
 const FOUR = process.env.E2E_TREX4; // "host:rpc:async" of a 4-port TRex (pairs 0<->1, 2<->3)
 
-test("port groups: two groups run different profiles at once on a 4-port TRex (#21)", async ({
+test("port groups: two groups at once, then one group of two pairs, on a 4-port TRex (#21 #23)", async ({
   page,
 }) => {
   test.skip(!FOUR, "E2E_TREX4 (4-port TRex server) not set");
@@ -430,13 +430,14 @@ test("port groups: two groups run different profiles at once on a 4-port TRex (#
   await groups.getByRole("button", { name: "Edit groups" }).click();
   await groups.getByLabel("Direction of group 1").selectOption("one");
   await groups.getByLabel("Name of group 2").fill("Uplink");
-  await groups.getByLabel("Source port of group 2").selectOption("3");
-  await groups.getByLabel("Destination port of group 2").selectOption("2");
+  await groups.getByLabel("Source port of group 2 pair 1").selectOption("3");
+  await groups.getByLabel("Destination port of group 2 pair 1").selectOption("2");
   await groups.getByRole("button", { name: "Save groups" }).click();
   const a = page.getByRole("region", { name: "Traffic Ports 0↔1", exact: true });
   const b = page.getByRole("region", { name: "Traffic Uplink", exact: true });
   await expect(b).toBeVisible();
-  await expect(b.getByTestId("group-summary-Uplink")).toContainText("Source port 3 → destination port 2");
+  await expect(b.getByTestId("group-summary-Uplink")).toContainText("Source 3 → destination 2");
+  await expect(page.getByTestId("role-3")).toHaveText("Uplink · source → 2");
 
   // force-acquire all four ports (a previous run may have left an owner)
   await page.getByRole("button", { name: "Force acquire…" }).click();
@@ -471,6 +472,30 @@ test("port groups: two groups run different profiles at once on a 4-port TRex (#
   await expect(state(page, 0)).toHaveText("Streams loaded");
 
   for (const g of [a, b]) await g.getByRole("button", { name: "Remove all streams" }).click();
+
+  // #23: one group holding all four ports, paired by order (0 -> 1, 2 -> 3), one profile
+  await groups.getByRole("button", { name: "Edit groups" }).click();
+  await groups.getByRole("button", { name: "Remove group Uplink" }).click();
+  await groups.getByRole("button", { name: "Add pair to group 1" }).click();
+  await groups.getByLabel("Name of group 1").fill("All ports");
+  await groups.getByLabel("Direction of group 1").selectOption("one");
+  await groups.getByRole("button", { name: "Save groups" }).click();
+  const all = page.getByRole("region", { name: "Traffic All ports", exact: true });
+  await expect(all.getByTestId("group-summary-All ports")).toContainText("pairs 0 → 1, 2 → 3");
+  await all.getByLabel(/Profile file/).fill(PROFILE);
+  await all.getByRole("button", { name: "Load profile" }).click();
+  for (const p of [0, 2]) await expect(page.getByTestId(`streams-${p}`)).toHaveText("1");
+  for (const p of [1, 3]) await expect(page.getByTestId(`streams-${p}`)).toHaveText("0");
+  await all.getByLabel("Multiplier").fill("100pps");
+  await all.getByRole("button", { name: "Start", exact: true }).click();
+  for (const p of [0, 2]) await expect(state(page, p)).toHaveText("Transmitting");
+  await openPage(page, "Telemetry");
+  for (const p of [1, 3]) await expect(page.getByTestId(`ipackets-${p}`)).not.toHaveText("0");
+  await openPage(page, "Traffic Profile");
+  await all.getByRole("button", { name: "Stop", exact: true }).click();
+  for (const p of [0, 2]) await expect(state(page, p)).toHaveText("Streams loaded");
+  await all.getByRole("button", { name: "Remove all streams" }).click();
+
   await page.getByLabel("Select all ports").check();
   await page.getByRole("button", { name: "Release" }).click();
   await groups.getByRole("button", { name: "Reset to TRex pairs" }).click();

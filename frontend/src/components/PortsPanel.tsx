@@ -1,12 +1,15 @@
 import { useState } from "react";
 
-import type { PortInfo } from "../api/types";
+import type { PortGroup, PortInfo } from "../api/types";
 import { formatSpeed } from "../lib/format";
+import { roleOf } from "../lib/portGroups";
 import { allowed, reason } from "../lib/portRules";
 import { ConfirmDialog } from "./ConfirmDialog";
 
 interface Props {
   ports: PortInfo[];
+  /** port groups in effect, for the Group column (#23) */
+  groups?: PortGroup[];
   selected: Set<number>;
   onSelect: (ids: Set<number>) => void;
   busy: boolean;
@@ -22,6 +25,15 @@ const STATE_LABEL: Record<PortInfo["state"], string> = {
   paused: "Paused",
   unknown: "Unknown",
 };
+
+/** "Ports 0↔1 · source → 1"; "—" when the port is in no group (#23). */
+function roleText(groups: PortGroup[] | undefined, port: number): string {
+  const r = groups ? roleOf(groups, port) : null;
+  if (!r) return "—";
+  return r.role === "source"
+    ? `${r.group.name} · source → ${r.partner}`
+    : `${r.group.name} · destination ← ${r.partner}`;
+}
 
 export function PortsPanel(props: Props) {
   const { ports, selected, onSelect, busy } = props;
@@ -83,6 +95,7 @@ export function PortsPanel(props: Props) {
                 />
               </th>
               <th>Port</th>
+              <th>Group / role</th>
               <th>Driver</th>
               <th>Speed</th>
               <th>Link</th>
@@ -104,6 +117,7 @@ export function PortsPanel(props: Props) {
                   />
                 </td>
                 <td>{p.port_id}</td>
+                <td data-testid={`role-${p.port_id}`}>{roleText(props.groups, p.port_id)}</td>
                 <td>{p.driver ?? "—"}</td>
                 <td>{formatSpeed(p.speed_gbps)}</td>
                 <td>
@@ -133,7 +147,7 @@ export function PortsPanel(props: Props) {
             ))}
             {ports.length === 0 && (
               <tr>
-                <td colSpan={9} className="muted">
+                <td colSpan={10} className="muted">
                   No ports reported by the server.
                 </td>
               </tr>

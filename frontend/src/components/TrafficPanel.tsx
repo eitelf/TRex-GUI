@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 
 import type { PortGroup, PortInfo, ProfileRequest, StartRequest } from "../api/types";
+import { groupDirections, groupPortIds, pairsText, txPorts } from "../lib/portGroups";
 import { allowed, reason, type Action } from "../lib/portRules";
 import { parseTunables, TunablesError } from "../lib/tunables";
 import { ProfileLibrary } from "./ProfileLibrary";
@@ -24,15 +25,7 @@ function saveRecent(list: string[]): void {
   }
 }
 
-/** Ports that send in a group: the source, plus the destination when bidirectional (#21). */
-export function txPorts(group: PortGroup): number[] {
-  return group.bidirectional ? [group.src, group.dst] : [group.src];
-}
-
-/** Profile direction per port: source forward (0), destination reverse (1) (#21, D-021). */
-export function groupDirections(group: PortGroup): Record<number, number> {
-  return { [group.src]: 0, [group.dst]: 1 };
-}
+export { groupDirections, txPorts };
 
 interface Props {
   /** traffic always runs on a port group (source + destination), never on one port (#21) */
@@ -52,13 +45,12 @@ interface Props {
 
 export function TrafficPanel(props: Props) {
   const { group, ports, busy } = props;
-  const src = ports.find((p) => p.port_id === group.src);
-  const dst = ports.find((p) => p.port_id === group.dst);
-  const groupPorts = [src, dst].filter((p): p is PortInfo => p !== undefined);
-  const groupIds = [group.src, group.dst];
+  const groupIds = groupPortIds(group);
+  const groupPorts = ports.filter((p) => groupIds.includes(p.port_id));
+  const missing = groupIds.filter((id) => !ports.some((p) => p.port_id === id));
   const ids = txPorts(group); // ports that transmit
   const tx = ports.filter((p) => ids.includes(p.port_id));
-  const owned = groupPorts.length === 2 && groupPorts.every((p) => p.acquired);
+  const owned = missing.length === 0 && groupPorts.every((p) => p.acquired);
   const listId = useId(); // unique when several servers are shown (#18)
   const [recent, setRecent] = useState<string[]>(loadRecent);
   const [path, setPath] = useState(recent[0] ?? "");
@@ -75,7 +67,7 @@ export function TrafficPanel(props: Props) {
     !busy && (a === "stop" || owned) && allowed(a, targets(a), force);
   const why = (a: Action) => {
     if (a !== "stop" && !owned)
-      return `Acquire both ports of the group first (port ${group.src} and port ${group.dst})`;
+      return `Acquire all ports of the group first (${groupIds.map((id) => `port ${id}`).join(", ")})`;
     return reason(a, targets(a));
   };
 
@@ -105,15 +97,15 @@ export function TrafficPanel(props: Props) {
   }
 
   const durationValue = duration.trim() === "" ? -1 : Number(duration);
-  const stateOf = (p?: PortInfo) => (p ? p.state : "missing");
+  const stateOf = (id: number) => ports.find((p) => p.port_id === id)?.state ?? "missing";
 
-  if (groupPorts.length < 2) {
+  if (missing.length > 0) {
     return (
       <section className="card" aria-label={`Traffic ${group.name}`}>
         <h2>Traffic · {group.name}</h2>
         <p className="error-text">
-          Port {src ? group.dst : group.src} of this group does not exist on the server; edit the
-          port groups.
+          Port {missing.join(", ")} of this group does not exist on the server; edit the port
+          groups.
         </p>
       </section>
     );
@@ -125,9 +117,10 @@ export function TrafficPanel(props: Props) {
         <div>
           <h2>Traffic · {group.name}</h2>
           <p className="card-note" data-testid={`group-summary-${group.name}`}>
-            Source port {group.src} → destination port {group.dst} ·{" "}
-            {group.bidirectional ? "both directions" : "one direction (source → destination)"} ·
-            port {group.src} {stateOf(src)}, port {group.dst} {stateOf(dst)}
+            Source {group.src.join(", ")} → destination {group.dst.join(", ")} (pairs{" "}
+            {pairsText(group)}) ·{" "}
+            {group.bidirectional ? "both directions" : "one direction (source → destination)"} ·{" "}
+            {groupIds.map((id) => `port ${id} ${stateOf(id)}`).join(", ")}
           </p>
         </div>
         {!owned && (

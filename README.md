@@ -143,17 +143,24 @@ using this GUI sees the same servers. Every page shows **one server** by default
 one in the header. Tick **Multiple servers** to show several side by side (D-019).
 
 **Pages:** the UI has four pages: **Server** (server database, connect, server info), **Traffic Profile** (ports,
-port groups, profile library, start/stop per group), **Telemetry** (in separate cards: server totals, rates over time with one colored line per port, per-port counters, per-stream pg_id statistics) and
+port groups, profile library, start/stop per group), **Telemetry** (in separate cards: server totals, rates over time with one colored line per port, per-port counters in small TX/RX tables, per-stream pg_id statistics) and
 **Logs** (events and errors). Bookmark them as `http://<host>/#/traffic` etc.
 
-**Port groups:** TRex always tests on a pair of ports: a **source** port that sends and a
+**Port groups:** TRex always tests on pairs of ports: a **source** port that sends and a
 **destination** port that receives. Traffic therefore runs on **port groups**, never on a
 single port. Each server starts with TRex's pairs (0↔1, 2↔3, …). On the Traffic Profile page
-you can **Edit groups** to choose any source and destination and pick **both directions** (the
-default) or **source → destination only**. A port belongs to one group at most. Each group
-gets its own traffic card, so a server with 4 or more ports can run different profiles on
-different groups at once. The profile is loaded "forward" on the source and "reverse" on the
-destination. Groups are stored with the server entry on the GUI server (D-021).
+you can **Edit groups**:
+
+- A group holds one or more pairs (source → destination, paired in the order you list them).
+  The editor never lets a group lose its last pair, so source and destination counts always
+  match.
+- Choose **both directions** (the default) or **source → destination only**.
+- A port belongs to one group at most.
+
+Each group gets its own traffic card and runs one profile, so a server with 4 or more ports
+can run different profiles on different groups at once. The profile is loaded "forward" on
+the sources and "reverse" on the destinations. The ports table shows each port's group and
+role. Groups are stored per server, with its entry on the GUI server (D-021, D-022).
 
 **Stopping traffic:** the red **Stop traffic** button in the header is active on every page
 whenever any port on the TRex server is sending, whoever started it (this GUI, the TRex
@@ -174,7 +181,8 @@ below, or pick unprivileged ports for a quick try: `trex-gui --port 8080`.
 ## Local demo container (TRex-Demo)
 
 A permanent all-in-one container for testing and demos on your own machine. It runs TRex
-v3.08 (ports 0 and 1 looped to each other) **and** the GUI, already set up to use that TRex.
+v3.08 with **4 ports** (0↔1 and 2↔3 looped to each other, so you can try port groups and
+run different profiles at the same time) **and** the GUI, already set up to use that TRex.
 It restarts on its own after a crash, a Docker restart or a reboot (D-016).
 
 ```sh
@@ -191,13 +199,14 @@ Your own profiles go into `docker/demo/profiles/` and appear as `/profiles/<file
 - **Settings:** copy `docker/demo/.env.example` to `docker/demo/.env`, then run `up` again.
   The settings are the bind address (default `127.0.0.1` = this machine only; `0.0.0.0` to
   show it on your network, with no login), the ports, HTTPS with a self-signed certificate,
-  and the profile folder.
+  the profile folder and the number of TRex ports (`TREX_DEMO_PORTS=4` or `2`).
 - **Starts with the computer:** in Docker Desktop, enable *Settings → General → Start Docker
   Desktop when you sign in*. On ARM64 machines the `TRex-Demo-binfmt` helper container
   restores x86_64 emulation after every Docker start.
-- **Local tools and tests** can use the demo's TRex at `127.0.0.1:4501`
-  (`TREX_SERVER=127.0.0.1`). It uses the same ports as the test server
-  (`scripts/trex_test_server.py`), so run only one of them at a time.
+- **Local tools and tests** can use the demo's TRex at `127.0.0.1:4501`. With 4 ports it
+  serves the port-group tests (`TREX_SERVER4=127.0.0.1:4501:4500`); the 2-port tests need
+  `TREX_DEMO_PORTS=2` or the test server (`scripts/trex_test_server.py`). The demo uses the
+  same host ports as the test server, so run only one of them on 4501 at a time.
 - **After pulling new code:** `python scripts/trex_demo.py rebuild`.
 
 ## Install and run on Linux

@@ -320,6 +320,7 @@ export default function App() {
               <ServerSection key={s.id} server={s} multi={multi}>
                 <PortsPanel
                   ports={ports}
+                  groups={s.effective_port_groups}
                   selected={sel}
                   onSelect={(next) => setSelection((m) => ({ ...m, [s.id]: next }))}
                   busy={busy}

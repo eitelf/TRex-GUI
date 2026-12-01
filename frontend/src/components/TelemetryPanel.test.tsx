@@ -64,9 +64,23 @@ describe("telemetry dashboard (#9)", () => {
     expect(screen.getByText("CPU utilization").closest(".tile")).toHaveTextContent("12.5 %");
     expect(screen.getByText("Errors").closest(".tile")).toHaveTextContent("0");
 
-    const table = screen.getByRole("table", { name: "Per-port statistics" });
-    for (const h of ["TX pps", "RX pps", "TX L2", "TX L1", "RX L2", "RX L1", "TX errors", "RX errors"])
-      expect(within(table).getByRole("columnheader", { name: h })).toBeInTheDocument();
+    // split by quantity, TX and RX side by side (#22)
+    const tables = [
+      "Packet rate",
+      "Bit rate L1 (on the wire)",
+      "Bit rate L2 (frames)",
+      "Packets",
+      "Bytes",
+      "Error counters",
+    ];
+    for (const name of tables) {
+      const table = screen.getByRole("table", { name });
+      const heads = within(table).getAllByRole("columnheader").map((h) => h.textContent);
+      expect(heads.slice(0, 3)).toEqual(["Port", "TX", "RX"]);
+      expect(within(table).getAllByRole("row")).toHaveLength(4); // header, port 0, port 1, total
+    }
+    const rate = within(screen.getByRole("table", { name: "Packet rate" }));
+    expect(rate.getAllByRole("row")[1]).toHaveTextContent(/0\s*1.00 kpps\s*0 pps/); // port 0 sends
     expect(screen.getByTestId("opackets-0")).toHaveTextContent("100,000");
     expect(screen.getByTestId("ipackets-1")).toHaveTextContent("100,000");
     expect(screen.getByTestId("opackets-Total")).toHaveTextContent("100,000");
@@ -97,7 +111,7 @@ describe("telemetry dashboard (#9)", () => {
     expect(strokes).toEqual(["var(--series-1)", "var(--series-2)"]);
     // the per-port table carries the same colours
     const swatches = [
-      ...screen.getByRole("table", { name: "Per-port statistics" }).querySelectorAll(".swatch"),
+      ...screen.getByRole("table", { name: "Packets" }).querySelectorAll(".swatch"),
     ];
     expect(swatches.map((sw) => (sw as HTMLElement).style.background)).toEqual([
       "var(--series-1)",

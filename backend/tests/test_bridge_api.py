@@ -307,7 +307,7 @@ def test_default_port_groups_are_trex_pairs(client):
     client.post(f"/api/servers/{sid}/connect")
     (s,) = client.get("/api/servers").json()
     assert s["effective_port_groups"] == [
-        {"name": "Ports 0↔1", "src": 0, "dst": 1, "bidirectional": True}
+        {"name": "Ports 0↔1", "src": [0], "dst": [1], "bidirectional": True}
     ]
 
 
@@ -320,8 +320,8 @@ def test_define_validate_and_reset_port_groups(made):
         sid = add_server(c)
         c.post(f"/api/servers/{sid}/connect")
         groups = [
-            {"name": "Uplink", "src": 0, "dst": 3, "bidirectional": False},
-            {"name": "Core", "src": 2, "dst": 1},
+            {"name": "Uplink", "src": [0], "dst": [3], "bidirectional": False},
+            {"name": "Core", "src": [2], "dst": [1]},
         ]
         r = c.put(f"/api/servers/{sid}/port-groups", json={"groups": groups})
         assert r.status_code == 200, r.text
@@ -329,7 +329,11 @@ def test_define_validate_and_reset_port_groups(made):
         assert r.json()["port_groups"][1]["bidirectional"] is True  # default both directions
 
         bad = {
-            "same port": [{"name": "x", "src": 1, "dst": 1}],
+            "same port": [{"name": "x", "src": [1], "dst": [1]}],
+            "no source": [{"name": "x", "src": [], "dst": [1]}],
+            "no destination": [{"name": "x", "src": [0]}],
+            "uneven counts": [{"name": "x", "src": [0, 2], "dst": [1]}],
+            "port twice": [{"name": "x", "src": [0, 2], "dst": [1, 2]}],
             "port reused": [{"name": "a", "src": 0, "dst": 1}, {"name": "b", "src": 1, "dst": 2}],
             "dup name": [{"name": "a", "src": 0, "dst": 1}, {"name": "A ", "src": 2, "dst": 3}],
             "no such port": [{"name": "a", "src": 0, "dst": 7}],
@@ -341,13 +345,47 @@ def test_define_validate_and_reset_port_groups(made):
 
         r = c.put(f"/api/servers/{sid}/port-groups", json={"groups": None})
         assert r.json()["port_groups"] is None
-        assert [(g["src"], g["dst"]) for g in r.json()["effective_port_groups"]] == [(0, 1), (2, 3)]
+        assert [(g["src"], g["dst"]) for g in r.json()["effective_port_groups"]] == [
+            ([0], [1]),
+            ([2], [3]),
+        ]
+
+
+def test_multi_port_group_pairs_by_order(made):
+    """#23: one group with several source and destination ports; src[i] pairs with dst[i]."""
+
+    def factory():
+        made.append(RecordingFake(port_count=4))
+        return made[-1]
+
+    with TestClient(create_app(factory, BridgeSettings())) as c:
+        sid = add_server(c)
+        c.post(f"/api/servers/{sid}/connect")
+        g = {"name": "All", "src": [0, 3], "dst": [1, 2]}
+        r = c.put(f"/api/servers/{sid}/port-groups", json={"groups": [g]})
+        assert r.status_code == 200, r.text
+        assert r.json()["effective_port_groups"] == [{**g, "bidirectional": True}]
+
+
+def test_single_port_groups_from_21_still_load(tmp_path):
+    """servers.json written by #21 stored src/dst as single ports."""
+    from trex_gui.servers import ServerStore
+
+    f = tmp_path / "servers.json"
+    f.write_text(
+        '{"version": 1, "servers": [{"id": "a", "name": "A", "host": "h", "created_at": 1,'
+        ' "port_groups": [{"name": "G", "src": 2, "dst": 3, "bidirectional": false}]}]}',
+        encoding="utf-8",
+    )
+    (e,) = ServerStore(f).list()
+    assert e.port_groups[0].src == [2] and e.port_groups[0].dst == [3]
+    assert e.port_groups[0].pairs == [(2, 3)]
 
 
 def test_port_groups_survive_server_edit(client):
     sid = add_server(client)
     client.put(
-        f"/api/servers/{sid}/port-groups", json={"groups": [{"name": "G", "src": 0, "dst": 1}]}
+        f"/api/servers/{sid}/port-groups", json={"groups": [{"name": "G", "src": [0], "dst": [1]}]}
     )
     client.put(f"/api/servers/{sid}", json={"name": "Renamed", "host": "10.0.0.2"})
     assert client.get("/api/servers").json()[0]["port_groups"][0]["name"] == "G"
