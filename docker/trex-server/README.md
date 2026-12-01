@@ -4,7 +4,7 @@ This image runs TRex v3.08 in software mode. Ports 0 and 1 are connected by a sh
 (memif) link, so whatever port 0 sends, port 1 receives. It's for API and integration testing
 only, not performance testing. See `DECISIONS.md` D-009.
 
-The easiest way to use it is the cross-platform helper, from the repository root:
+The easiest way to use it is the helper script, from the repository root:
 
 ```sh
 python scripts/trex_test_server.py build          # build the image (downloads the v3.08 release)
@@ -32,7 +32,7 @@ docker run --rm -d --name trex-gui-server --privileged \
 
 `--privileged` is needed because TRex (DPDK) checks and configures the system at startup.
 
-**ARM64 hosts** (Apple Silicon, Windows on ARM): TRex is x86_64 only. Register x86_64
+**ARM64 hosts:** TRex is x86_64 only. Register x86_64
 emulation once per Docker restart with
 `docker run --privileged --rm tonistiigi/binfmt --install amd64`.
 The `start` command does this for you. Startup takes about 30 s under emulation.

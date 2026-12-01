@@ -9,7 +9,8 @@ silently drifting.
 - Work like a senior systems / full-stack engineer.
 - Read the repository and the relevant TRex APIs before writing code or making assumptions.
 - API-first / API-only control of TRex (see DECISIONS.md D-001, D-002).
-- Must run on Linux, macOS and Windows (D-003).
+- **Web application, Linux server** (2026-12-01, supersedes "Linux, macOS and Windows"):
+  the UI works in any browser; the GUI server runs on Linux only. No multi-OS work (D-024).
 - GitHub Issues-driven: check Issues first, reference them (`Refs #n` / `Fixes #n`), verify
   acceptance criteria, never push unverified or broken builds (D-004).
 - Record every decision in `DECISIONS.md` and every preference here, and commit them with the
@@ -52,5 +53,5 @@ silently drifting.
 - **TRex-Demo runs 4 ports** so groups and parallel profiles can be tried (2026-12-01).
 
 ## Testing depth
-- Proposed (not objected to): unit + contract tests on every PR across all 3 OSes;
+- Unit + contract tests on every push on Linux (multi-OS CI dropped 2026-12-01, D-024);
   integration tests against TRex in Docker in a Linux CI job.

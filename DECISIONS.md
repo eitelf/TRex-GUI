@@ -36,7 +36,7 @@ Status values: `Accepted` · `Proposed` (awaiting user confirmation) · `Superse
 - **Rationale:** each layer testable in isolation; a `FakeTrexAdapter` enables UI and
   service tests and demo mode without a TRex server.
 
-## D-003 — Universal OS support (Linux, macOS, Windows)
+## D-003 — Universal OS support (Linux, macOS, Windows) — superseded by D-024
 - **Date:** 2026-11-29 · **Status:** Accepted (baseline rule from user)
 - **Decision:** No OS-locked binaries or platform-only scripts. Use `pathlib`/platform-neutral
   APIs, no hardcoded paths, no unguarded shell commands, `.gitattributes` to normalise line
@@ -517,3 +517,19 @@ Status values: `Accepted` · `Proposed` (awaiting user confirmation) · `Superse
 - **Rejected:** discovery on all owned ports automatically (test counters would always
   include the frames; user chose the per-port switch); scapy's LLDP/CDP layers (broken
   build in the fork); full service mode (slows the data plane).
+
+## D-024 — Linux-only GUI server; no multi-OS support (supersedes D-003)
+- **Date:** 2026-12-01 · **Status:** Accepted (user: "forget about multi OS support, it's a
+  web application and runs in every browser")
+- **Decision:** the UI is a web app and works in any current browser on any OS. The GUI
+  server (the bridge) is supported on **Linux** only, like TRex itself: installed as a
+  systemd service or run in Docker (TRex-Demo). The docs describe Linux only.
+- **CI:** the backend, frontend and TRex-client jobs run on `ubuntu-latest` only (was Ubuntu,
+  macOS and Windows: 18 jobs, now 8). The Python versions stay (3.10 and 3.13/3.14).
+- **Code:** the existing compatibility shims for non-Linux hosts (scapy arch stubs, D-017;
+  drive-letter-safe paths) stay. Removing them would cost work and gain nothing, and they
+  keep local development on a Windows machine possible. They are no longer tested or
+  promised. No new work goes into non-Linux hosts.
+- **Issue #12** (cross-platform install docs) is closed as no longer needed; the Linux
+  install is documented and tested in CI.
+- **Rejected:** stripping the non-Linux code paths now (work and risk for no user benefit).

@@ -5,7 +5,7 @@ starting with Stateless (STL) mode.
 
 > **Status:** MVP in progress. Done: adapter layer, bridge API, Docker test server, and the UI
 > for connecting, ports, STL traffic control, live telemetry (incl. pg_id latency) and the event
-> log. Remaining for the MVP: cross-platform install docs; see the
+> log, port groups, LLDP/CDP neighbors. See the
 > [issues](https://github.com/eitelf/TRex-GUI/issues).
 
 ## Architecture
@@ -18,27 +18,26 @@ Browser UI (React/TS) ──REST/WebSocket──► Bridge (Python/FastAPI)
 
 - **API-only:** TRex is controlled only through the official client's `@client_api` methods.
   There's no CLI scraping, and tests enforce this ([DECISIONS.md](DECISIONS.md) D-001).
-- **Runs on Linux, macOS and Windows.** The TRex *server* itself is Linux/x86_64 only.
+- **A web application:** use it from any current browser on any OS. The GUI server (the
+  bridge) runs on **Linux**, next to or near TRex, which is Linux-only itself (D-024).
 - Decisions are logged in [DECISIONS.md](DECISIONS.md) and preferences in
   [PREFERENCES.md](PREFERENCES.md).
 
 ## Prerequisites
 
-| | Windows | macOS | Linux |
-|---|---|---|---|
-| Python ≥ 3.10 | `winget install Python.Python.3.12` | `brew install python@3.12` | distro package |
-| Node.js LTS (UI dev only) | `winget install OpenJS.NodeJS.LTS` | `brew install node` | distro package / nvm |
-| Docker (test server) | Docker Desktop | Docker Desktop | Docker Engine |
+A Linux host (Ubuntu 22.04/24.04 or similar) with:
+
+- Python ≥ 3.10 (distro package);
+- Node.js LTS, only to build or develop the UI (distro package or nvm);
+- Docker Engine, for the TRex test server and TRex-Demo.
 
 ## Backend
 
 ```sh
 cd backend
 python -m venv .venv
-# Windows: .venv\Scripts\activate    macOS/Linux: source .venv/bin/activate
+source .venv/bin/activate
 python -m pip install --prefer-binary -e ".[dev,trex]"
-# --prefer-binary: on Windows ARM64 the newest `cryptography` may only exist as source;
-# this picks the newest release that ships a wheel instead of compiling it with Rust.
 python -m pytest              # unit tests; no server needed
 ```
 
@@ -48,14 +47,13 @@ The GUI uses the Python client that ships with every TRex release. It isn't vend
 repo (D-005). Set `TREX_CLIENT_PATH` to one of these:
 
 - a TRex release directory (e.g. `v3.08/`);
-- the client fetched by `python scripts/fetch_trex_client.py`, which works on every OS. It
-  downloads TRex v3.08, extracts the client plus the example profiles (about 26 MB) into
+- the client fetched by `python scripts/fetch_trex_client.py`. It downloads TRex v3.08, extracts the client plus the example profiles (about 26 MB) into
   `trex-release/v3.08`, and prints the path to set;
 - or the client exported from the test image with
   `python scripts/trex_test_server.py export-client` (`.trex-client/`).
 
-TRex's own patched scapy is used on every OS (D-017); only its Linux-only `pyzmq` is replaced
-by the pip package from the `[trex]` extra.
+TRex's own patched scapy is used (D-017); only its vendored `pyzmq` is replaced by the pip
+package from the `[trex]` extra.
 
 ## Test server (Docker) and integration tests
 
@@ -64,8 +62,7 @@ python scripts/trex_test_server.py build
 python scripts/trex_test_server.py start
 python scripts/trex_test_server.py export-client
 cd backend
-# Windows (PowerShell):  $env:TREX_SERVER="127.0.0.1"; $env:TREX_CLIENT_PATH="..\.trex-client"
-# macOS/Linux:           export TREX_SERVER=127.0.0.1 TREX_CLIENT_PATH=../.trex-client
+export TREX_SERVER=127.0.0.1 TREX_CLIENT_PATH=../.trex-client
 python -m pytest -m integration tests/integration
 python ../scripts/trex_test_server.py stop
 ```
@@ -75,8 +72,8 @@ A 4-port server (pairs 0↔1 and 2↔3) for the port-group tests (#21) runs next
 --async-port 24500 --ports 4`, then set `TREX_SERVER4=127.0.0.1:24501:24500` (integration)
 and `E2E_TREX4=127.0.0.1:24501:24500` (e2e).
 
-See [docker/trex-server/README.md](docker/trex-server/README.md). ARM64 hosts (Apple Silicon,
-Windows on ARM) run the image under x86_64 emulation, and `start` sets that up.
+See [docker/trex-server/README.md](docker/trex-server/README.md). On ARM64 hosts the image
+runs under x86_64 emulation, and `start` sets that up.
 
 ## Frontend
 
@@ -91,14 +88,9 @@ Browser end-to-end tests (real browser, bridge and TRex; start the Docker test s
 
 ```sh
 npx playwright install chromium   # once
-# Windows (PowerShell): $env:E2E_TREX_HOST="127.0.0.1"; $env:E2E_PYTHON="..\backend\.venv\Scripts\python.exe"; $env:TREX_CLIENT_PATH="..\.trex-client"
-# macOS/Linux:          export E2E_TREX_HOST=127.0.0.1 E2E_PYTHON=../backend/.venv/bin/python TREX_CLIENT_PATH=../.trex-client
+export E2E_TREX_HOST=127.0.0.1 E2E_PYTHON=../backend/.venv/bin/python TREX_CLIENT_PATH=../.trex-client
 npm run build && npm run e2e
 ```
-
-> **Windows note:** run npm from a path with an upper-case drive letter (`C:\...`). Vitest can
-> load modules twice when the shell's working directory is `c:\...`, and the tests then fail
-> with `Cannot read properties of undefined (reading 'config')`.
 
 ## Running the GUI
 
@@ -120,7 +112,7 @@ options (each also settable as an environment variable, see `trex-gui --help`):
 | `--https-port` | `TREX_GUI_HTTPS_PORT` | `443` | HTTPS port |
 | `--tls-cert`, `--tls-key` | `TREX_GUI_TLS_CERT`, `TREX_GUI_TLS_KEY` | self-signed | custom PEM certificate (chain) and key; implies `--https` |
 | `--tls-san` | `TREX_GUI_TLS_SAN` | host names | extra names/IPs for the self-signed certificate |
-| `--data-dir` | `TREX_GUI_DATA_DIR` | per OS | server database (`servers.json`) and the self-signed certificate |
+| `--data-dir` | `TREX_GUI_DATA_DIR` | `~/.local/share/trex-gui` (service: `/var/lib/trex-gui`) | server database (`servers.json`) and the self-signed certificate |
 | `--seed-server` | `TREX_GUI_SEED_SERVERS` | — | `NAME=HOST[:RPC[:ASYNC]]` added when the server database is empty |
 | `--client-path` | `TREX_CLIENT_PATH` | — | TRex release directory (Python client) |
 | `--profile-dir` | `TREX_GUI_PROFILE_DIRS` | — | extra profile folders for the profile library (repeatable; env: `:`/`;`-separated) |
@@ -184,7 +176,7 @@ their defaults. Profiles are listed without running them; any other path can sti
 in. 108 of the 113 v3.08 examples load on a plain 2-port setup; the rest need TPG, WLC or
 NIC features (D-017).
 
-Ports 80/443 need no special rights on Windows and macOS. On Linux, use the systemd service
+Ports 80/443 need root rights on Linux: use the systemd service
 below, or pick unprivileged ports for a quick try: `trex-gui --port 8080`.
 
 ## Local demo container (TRex-Demo)
