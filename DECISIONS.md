@@ -89,7 +89,7 @@ Status values: `Accepted` · `Proposed` (awaiting user confirmation) · `Superse
   interfaces needs an explicit flag plus a token, because it can start real traffic on
   production lab equipment.
 
-## D-008 — MVP scope: Stateless (STL) first
+## D-008 — MVP scope: Stateless (STL) first — ASTF added by D-025
 - **Date:** 2026-11-29 · **Status:** Accepted (user)
 - **Decision:** MVP implements STL only (`STLClient`). ASTF, EMU, captures and TPG come
   later. The adapter interface is designed so an ASTF adapter can be added without changing
@@ -533,3 +533,49 @@ Status values: `Accepted` · `Proposed` (awaiting user confirmation) · `Superse
 - **Issue #12** (cross-platform install docs) is closed as no longer needed; the Linux
   install is documented and tested in CI.
 - **Rejected:** stripping the non-Linux code paths now (work and risk for no user benefit).
+
+## D-025 — ASTF (Advanced Stateful) support (#8)
+- **Date:** 2026-12-01 · **Status:** Accepted (user: "go on with #8"; demo with a second TRex
+  chosen by the user). Extends D-008.
+- **Mode on connect:** one TRex runs either STL or ASTF. The bridge connects with the STL
+  client first. An ASTF server answers "RPC configuration mismatch - server RPC
+  configuration: 'ASTF'" (verified on v3.08), which becomes `ServerModeError`, and the
+  session manager connects again with the ASTF adapter. Nothing to configure per server;
+  `ServerInfo.mode` tells the UI.
+- **ASTF adapter** (`adapter/astf.py`, official `ASTFClient`, `@client_api` only, D-001): it
+  shares connection, ports, port stats and events with the STL adapter. ASTF works on the
+  whole server:
+  - acquire/release/reset take all ports;
+  - one profile is loaded (`load_profile(path, tunables)`; the client turns the dict into
+    argparse `--key value`) and cleared with `clear_profile`;
+  - `start(mult, duration, nc, latency_pps, ipv6)`, `stop` (takeover with force, like #16),
+    `update(mult)`. Multipliers are numbers that scale the profile's connections/s.
+  - There is no pause.
+  - Clearing a profile doesn't use the client's blocking `clear_profile`. That call first
+    waits to *see* a transient state, and it hung for good when TRex went from loaded to
+    idle too fast (hit in e2e on v3.08). The adapter sends without blocking and waits for
+    "idle" itself, at most 30 s, then reports a timeout.
+  - Port state comes from the profile state: syncing port info resets ASTF port objects to
+    idle even while traffic runs (found on v3.08).
+- **Telemetry:** the per-port stats stay the same. `GET /api/servers/{id}/astf/stats` and
+  the WebSocket message `astf` carry the client/server flow counters (active and
+  established flows, connections opened/accepted, closed, bytes, L7 rates, non-zero
+  error/drop counters by TRex name), connections/s, and latency per port (min/avg/max,
+  jitter, sequence errors, histogram) when Start sets a latency rate.
+- **UI:** an ASTF server gets an *ASTF traffic* card instead of port groups. The ports table
+  shows client side (even ports) and server side (odd ports). The profile library shows
+  only profiles for the server's mode. Each profile has a `mode`, taken from TRex's
+  `stl/`/`astf/` folders or detected from the code. In Telemetry, *Flows (ASTF)* and
+  *Latency (ASTF)* replace the pg_id card. The header badge and server titles show the
+  mode. LLDP/CDP (#26) stays STL-only for now; ASTF ports say so.
+- **Files:** ASTF profiles read pcaps from `../avl/` and `../cap2/` relative to the profile.
+  The client export and the fetch script now include `astf/`, `avl/` and `cap2/`.
+- **Tests:** an ASTF TRex container (`trex_test_server.py start --mode astf`) runs in CI.
+  Integration and e2e run http_simple with HTTP flows, latency, update, stop and clear. The
+  simulated `FakeAstfAdapter` (host name containing "astf") covers the API and demo mode.
+- **Demo:** `TRex-Demo-ASTF`, a second container from the test image in ASTF mode, is
+  seeded as "TRex-Demo ASTF". Seed servers are now added when no entry has that name, so
+  existing demo databases get it too.
+- **Rejected:** a manual STL/ASTF setting per server (the server knows its mode);
+  restarting one TRex to switch modes (the user chose a second TRex for the demo); mixing
+  ASTF options into the STL start request (separate `/astf/start`).

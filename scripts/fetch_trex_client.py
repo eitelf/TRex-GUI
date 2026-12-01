@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Download the official TRex release and extract only what the GUI needs (Linux, macOS,
-Windows): the Python client (automation/trex_control_plane/interactive), its vendored libs
-(external_libs) and the example profiles (stl/). About 29 MB extracted from the ~270 MB
-release. Downloads resume after dropped connections; the tarball is deleted afterwards.
+"""Download the official TRex release and extract only what the GUI needs: the Python
+client (automation/trex_control_plane/interactive), its vendored libs (external_libs) and the
+example profiles (stl/, astf/ and the avl/ and cap2/ pcaps ASTF profiles use). About 65 MB
+extracted from the ~270 MB release. Downloads resume after dropped connections; the tarball
+is deleted afterwards.
 
     python scripts/fetch_trex_client.py                 # -> ./trex-release/v3.08
     python scripts/fetch_trex_client.py --dest C:/trex --version v3.08
@@ -22,7 +23,14 @@ from pathlib import Path
 
 BASE_URL = "https://trex-tgn.cisco.com/trex/release"
 DEFAULT_VERSION = "v3.08"
-PARTS = ("automation/trex_control_plane/interactive/", "external_libs/", "stl/")
+PARTS = (
+    "automation/trex_control_plane/interactive/",
+    "external_libs/",
+    "stl/",
+    "astf/",
+    "avl/",
+    "cap2/",
+)
 
 
 class _Progress:
@@ -78,9 +86,9 @@ def download(url: str, target: Path, attempts: int = 8) -> None:
 
 
 def is_complete(root: Path) -> bool:
-    return (root / "automation/trex_control_plane/interactive/trex/stl/api.py").is_file() and (
-        root / "stl"
-    ).is_dir()
+    return (root / "automation/trex_control_plane/interactive/trex/stl/api.py").is_file() and all(
+        (root / d).is_dir() for d in ("stl", "astf", "avl")
+    )
 
 
 def fetch(

@@ -67,3 +67,14 @@ class PortGroupError(TrexGuiError):
     """Invalid port group definition (#21)."""
 
     code = "invalid_port_group"
+
+
+class ServerModeError(TrexGuiError):
+    """The server runs another TRex mode than the client asked for (STL vs ASTF, #8). The
+    session manager catches it and connects with the matching adapter."""
+
+    code = "server_mode"
+
+    def __init__(self, message: str, server_mode: str) -> None:
+        super().__init__(message)
+        self.server_mode = server_mode

@@ -63,8 +63,14 @@ class SessionManager:
     worker thread) per saved server id. Sessions never share threads, so a slow or stuck
     server cannot block the others."""
 
-    def __init__(self, adapter_factory: Callable[[], TrexAdapter]) -> None:
+    def __init__(
+        self,
+        adapter_factory: Callable[[], TrexAdapter],
+        mode_factories: dict[str, Callable[[], TrexAdapter]] | None = None,
+    ) -> None:
         self._factory = adapter_factory
+        # adapters per TRex mode (#8): used when the server runs another mode than STL
+        self._mode_factories = mode_factories or {}
         self._sessions: dict[str, Session] = {}
 
     def get(self, server_id: str) -> Session:
@@ -86,14 +92,26 @@ class SessionManager:
         old = self._sessions.pop(server_id, None)
         if old is not None:
             await asyncio.get_running_loop().run_in_executor(None, old.close)
-        session = Session(self._factory(), name=f"trex-{server_id}")
-        try:
-            info = await session.connect(config)
-        except BaseException:
-            await asyncio.get_running_loop().run_in_executor(None, session.close)
-            raise
-        self._sessions[server_id] = session
-        return info
+        from ..adapter import ServerModeError
+
+        factory = self._factory
+        for _ in range(2):  # STL first; on "server runs ASTF" once more with the ASTF adapter
+            session = Session(factory(), name=f"trex-{server_id}")
+            try:
+                info = await session.connect(config)
+            except ServerModeError as e:
+                await asyncio.get_running_loop().run_in_executor(None, session.close)
+                other = self._mode_factories.get(e.server_mode)
+                if other is None or other is factory:
+                    raise
+                factory = other
+                continue
+            except BaseException:
+                await asyncio.get_running_loop().run_in_executor(None, session.close)
+                raise
+            self._sessions[server_id] = session
+            return info
+        raise AssertionError("unreachable")
 
     async def disconnect(self, server_id: str) -> None:
         s = self._sessions.pop(server_id, None)

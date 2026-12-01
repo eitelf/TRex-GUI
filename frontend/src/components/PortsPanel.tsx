@@ -22,6 +22,8 @@ interface Props {
   onRename?: (port: number, name: string | null) => Promise<boolean>;
   /** LLDP/CDP switch per port (#26) */
   onDiscovery?: (port: number, enabled: boolean) => void;
+  /** ASTF server (#8): no port groups; client side on even ports, server side on odd ones */
+  astf?: boolean;
 }
 
 const STATE_LABEL: Record<PortInfo["state"], string> = {
@@ -194,13 +196,19 @@ export function PortsPanel(props: Props) {
                       onRename={props.onRename}
                     />
                   </td>
-                  <td data-testid={`group-of-${p.port_id}`}>{r ? r.group.name : "—"}</td>
+                  <td data-testid={`group-of-${p.port_id}`}>
+                    {props.astf ? "ASTF (all ports)" : r ? r.group.name : "—"}
+                  </td>
                   <td data-testid={`role-${p.port_id}`}>
-                    {!r
-                      ? "—"
-                      : r.role === "source"
-                        ? `Source → ${r.partner}`
-                        : `Destination ← ${r.partner}`}
+                    {props.astf
+                      ? p.port_id % 2 === 0
+                        ? "Client side"
+                        : "Server side"
+                      : !r
+                        ? "—"
+                        : r.role === "source"
+                          ? `Source → ${r.partner}`
+                          : `Destination ← ${r.partner}`}
                   </td>
                   <td data-testid={`neighbor-${p.port_id}`}>
                     <label className="check discovery-switch" title={p.discovery_note ?? undefined}>

@@ -52,6 +52,10 @@ const EXPLAIN: Partial<Record<ApiError["code"], { title: string; hint: string }>
     title: "Unauthorized",
     hint: "The bridge requires an API token.",
   },
+  server_mode: {
+    title: "Server runs another TRex mode",
+    hint: "This GUI supports Stateless (STL) and Advanced Stateful (ASTF) servers; the bridge picks the mode on connect.",
+  },
   invalid_port_group: {
     title: "Invalid port group",
     hint: "Every group needs a unique name and two different ports that exist; a port can be in one group only.",

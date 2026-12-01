@@ -10,6 +10,8 @@ from abc import ABC, abstractmethod
 from collections.abc import Sequence
 
 from .models import (
+    AstfStartRequest,
+    AstfStats,
     ConnectionConfig,
     DiscoveryIdentity,
     Event,
@@ -98,3 +100,18 @@ class TrexAdapter(ABC):
         and advertise ``identity`` on the ones this session owns, stop it on all others.
         Called periodically by the bridge; adapters without discovery ignore it."""
         return None
+
+    #: TRex mode this adapter drives ("STL" or "ASTF")
+    mode: str = "STL"
+
+    def start_astf(self, request: AstfStartRequest) -> None:
+        """Start the loaded ASTF profile (#8). Only ASTF adapters implement it."""
+        from .errors import InvalidStateError
+
+        raise InvalidStateError("this server runs Stateless (STL), not ASTF")
+
+    def get_astf_stats(self) -> AstfStats:
+        """Flow counters and latency of an ASTF server (#8)."""
+        from .errors import InvalidStateError
+
+        raise InvalidStateError("this server runs Stateless (STL), not ASTF")

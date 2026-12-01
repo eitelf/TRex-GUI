@@ -137,6 +137,7 @@ export function TrafficPanel(props: Props) {
       <fieldset className="group">
         <legend>Profile</legend>
         <ProfileLibrary
+          mode="STL"
           selectedPath={path.trim()}
           onPick={(p) => {
             setPath(p.path);

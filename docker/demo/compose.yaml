@@ -28,7 +28,8 @@ services:
       # profile library (#15): TRex examples (/opt/trex/stl) are found automatically
       TREX_GUI_PROFILE_DIRS: /profiles:/opt/trex-gui/profiles
       # server database (#18): the TRex in this container, added when the database is empty
-      TREX_GUI_SEED_SERVERS: ${TREX_DEMO_SEED_SERVERS:-TRex-Demo (this container)=127.0.0.1}
+      # (#8): plus the ASTF TRex next door, added when missing
+      TREX_GUI_SEED_SERVERS: ${TREX_DEMO_SEED_SERVERS:-TRex-Demo (this container)=127.0.0.1;TRex-Demo ASTF=trex-demo-astf}
     ports:
       - "${TREX_DEMO_BIND:-127.0.0.1}:${TREX_DEMO_HTTP_PORT:-80}:80"
       - "${TREX_DEMO_BIND:-127.0.0.1}:${TREX_DEMO_HTTPS_PORT:-443}:443"
@@ -37,6 +38,22 @@ services:
     volumes:
       - ${TREX_DEMO_PROFILES:-./profiles}:/profiles
       - trex-demo-data:/var/lib/trex-gui
+    depends_on:
+      - binfmt
+
+  # A second TRex in Advanced Stateful (ASTF) mode (#8): one TRex runs either STL or ASTF.
+  # The GUI in TRex-Demo reaches it as trex-demo-astf:4501; local tools on 127.0.0.1:4511.
+  trex-demo-astf:
+    image: trex-gui/trex-server:3.08
+    command: ["--astf"]
+    platform: linux/amd64
+    container_name: TRex-Demo-ASTF
+    hostname: trex-demo-astf
+    privileged: true
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${TREX_DEMO_ASTF_RPC_PORT:-4511}:4501"
+      - "127.0.0.1:${TREX_DEMO_ASTF_ASYNC_PORT:-4510}:4500"
     depends_on:
       - binfmt
 

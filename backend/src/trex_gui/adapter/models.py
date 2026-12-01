@@ -200,3 +200,52 @@ class PgidStats(BaseModel):
     flow_tx_err: int = 0
     latency_old_flow: int = 0
     latency_bad_hdr: int = 0
+
+
+# --- ASTF (#8) ------------------------------------------------------------------------------
+class AstfStartRequest(BaseModel):
+    """Start the loaded ASTF profile on all ports (client side: even ports, server: odd)."""
+
+    mult: float = Field(1.0, gt=0, description="multiplier of the profile's connections/s")
+    duration: float = Field(-1, description="seconds; -1 = until stopped")
+    nc: bool = Field(False, description="no close: don't wait for flows to end at stop")
+    latency_pps: int = Field(0, ge=0, le=1_000_000, description="latency packets/s; 0 = off")
+    ipv6: bool = False
+
+
+class AstfSide(BaseModel):
+    """Flow counters of one side (client or server), TCP and UDP added up."""
+
+    active_flows: float = 0
+    established_flows: float = 0
+    connects: int = 0  # client: connections opened; server: connections accepted
+    closed: int = 0
+    tx_bytes: int = 0
+    rx_bytes: int = 0
+    tx_l7_bps: float = 0
+    rx_l7_bps: float = 0
+    errors: dict[str, int] = Field(
+        default_factory=dict, description="non-zero error/drop counters by TRex name"
+    )
+
+
+class AstfLatency(BaseModel):
+    port: int
+    tx_pkts: int = 0
+    rx_pkts: int = 0
+    min_usec: float = 0
+    avg_usec: float = 0
+    max_usec: float = 0
+    jitter_usec: float = 0
+    seq_errors: int = 0
+    histogram: dict[int, int] = Field(default_factory=dict)
+
+
+class AstfStats(BaseModel):
+    timestamp: float
+    profile_state: str = Field("idle", description="idle | loaded | transmitting | busy")
+    cps: float = 0  # connections per second, as TRex measures it
+    expected_cps: float = 0
+    client: AstfSide = Field(default_factory=AstfSide)
+    server: AstfSide = Field(default_factory=AstfSide)
+    latency: list[AstfLatency] = Field(default_factory=list)

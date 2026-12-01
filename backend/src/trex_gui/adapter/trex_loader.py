@@ -179,8 +179,17 @@ def load_stl_api(client_path: str | os.PathLike[str] | None = None) -> ModuleTyp
         return _stl_api
 
 
-def trex_examples_dir(client_path: str | os.PathLike[str] | None = None) -> Path | None:
-    """The ``stl/`` example profiles of the TRex release that provides the client, if present.
+def load_astf_api(client_path: str | os.PathLike[str] | None = None) -> ModuleType:
+    """Import and return ``trex.astf.api`` (#8), after the same setup as the STL API."""
+    load_stl_api(client_path)
+    return importlib.import_module("trex.astf.api")
+
+
+def trex_examples_dir(
+    client_path: str | os.PathLike[str] | None = None, kind: str = "stl"
+) -> Path | None:
+    """The ``stl/`` (or ``astf/``) example profiles of the TRex release that provides the
+    client, if present.
 
     Release layout: ``<release>/automation/trex_control_plane/interactive`` + ``<release>/stl``.
     Exported-client layout (scripts/trex_test_server.py): ``<dir>/interactive`` + ``<dir>/stl``.
@@ -189,7 +198,7 @@ def trex_examples_dir(client_path: str | os.PathLike[str] | None = None) -> Path
         interactive, _ = resolve_client_dirs(client_path)
     except TrexClientNotFoundError:
         return None
-    for cand in (interactive.parents[2] / "stl", interactive.parent / "stl"):
+    for cand in (interactive.parents[2] / kind, interactive.parent / kind):
         if cand.is_dir():
             return cand
     return None

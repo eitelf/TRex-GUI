@@ -1,6 +1,8 @@
 // Thin typed client for the local bridge API. The UI never talks to TRex directly (D-002).
 // Since #18 every TRex call is scoped to a saved server: /api/servers/{id}/...
 import type {
+  AstfStartRequest,
+  AstfStats,
   ErrorCode,
   PgidStats,
   PortGroup,
@@ -87,6 +89,9 @@ export function serverApi(id: string) {
       post(`${b}/traffic/update`, { ports, mult, force }),
 
     stats: () => request<StatsSnapshot>("GET", `${b}/stats`),
+    // ASTF (#8): one profile for the whole server; load/stop/update use /traffic/*
+    astfStart: (req: AstfStartRequest) => post(`${b}/astf/start`, req),
+    astfStats: () => request<AstfStats>("GET", `${b}/astf/stats`),
     pgidStats: () => request<PgidStats>("GET", `${b}/stats/pgids`),
     clearStats: (ports?: number[]) => post(`${b}/stats/clear`, { ports: ports ?? null }),
   };

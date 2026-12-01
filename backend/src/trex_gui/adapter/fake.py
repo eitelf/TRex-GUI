@@ -24,8 +24,13 @@ from .errors import (
     NotConnectedError,
     PortNotAcquiredError,
     PortOwnedError,
+    ServerModeError,
 )
 from .models import (
+    AstfLatency,
+    AstfSide,
+    AstfStartRequest,
+    AstfStats,
     ConnectionConfig,
     DiscoveryIdentity,
     Event,
@@ -155,6 +160,9 @@ class FakeTrexAdapter(TrexAdapter):
 
     # --- connection -------------------------------------------------------------------
     def connect(self, config: ConnectionConfig) -> ServerInfo:
+        if self.mode == "STL" and "astf" in config.host.lower():
+            # simulated ASTF server (host name contains "astf"), like a real one answers (#8)
+            raise ServerModeError("the server runs TRex in ASTF mode", "ASTF")
         if not self._reachable:
             raise ConnectionFailedError(
                 f"cannot connect to {config.host}:{config.sync_port} (fake: unreachable)"
@@ -186,7 +194,7 @@ class FakeTrexAdapter(TrexAdapter):
         return ServerInfo(
             host=cfg.host,
             version=self._version,
-            mode="STL",
+            mode=self.mode,
             port_count=self._port_count,
             core_type="fake",
             dp_core_count=1,
@@ -475,3 +483,156 @@ class FakeTrexAdapter(TrexAdapter):
             "discovery_note": note,
             "neighbors": neighbors,
         }
+
+
+class FakeAstfAdapter(FakeTrexAdapter):
+    """Simulated ASTF server (#8): whole-server ownership and profile, client side on the even
+    ports and server side on the odd ones, flow counters that grow with the multiplier."""
+
+    mode = "ASTF"
+    CPS_PER_MULT = 100.0  # connections/s at multiplier 1
+    PKTS_PER_FLOW = 10.0
+    FLOW_SECONDS = 0.5  # how long a simulated flow stays open
+
+    def __init__(self, **kw: Any) -> None:
+        super().__init__(**kw)
+        self._astf_mult = 0.0
+        self._astf_started: float | None = None
+        self._astf_flows = 0.0  # flows opened before the current run segment
+        self._latency_pps = 0
+        self._profile: str | None = None
+
+    def _all(self) -> list[int]:
+        return list(self._ports)
+
+    def acquire(self, ports: Sequence[int], force: bool = False) -> None:
+        super().acquire(self._all(), force=force)
+
+    def release(self, ports: Sequence[int]) -> None:
+        super().release(self._all())
+
+    def reset(self, ports: Sequence[int]) -> None:
+        super().reset(self._all())
+        self._profile, self._astf_mult, self._astf_started = None, 0.0, None
+
+    def load_profile(self, request: ProfileRequest) -> None:
+        if not request.path.lower().endswith(".py"):
+            raise InvalidProfileError(f"{request.path}: ASTF profiles are Python files")
+        if self._astf_started is not None:
+            raise InvalidStateError("traffic is running; stop it first")
+        for port in self._owned(self._all()):
+            port.stream_count, port.state = 1, PortState.STREAMS
+        self._profile = request.path
+
+    def remove_all_streams(self, ports: Sequence[int]) -> None:
+        if self._astf_started is not None:
+            raise InvalidStateError("traffic is running; stop it first")
+        for port in self._owned(self._all()):
+            port.stream_count, port.state = 0, PortState.IDLE
+        self._profile = None
+
+    def _opened(self, now: float) -> float:
+        if self._astf_started is None:
+            return self._astf_flows
+        return self._astf_flows + self.CPS_PER_MULT * self._astf_mult * (now - self._astf_started)
+
+    def start_astf(self, request: AstfStartRequest) -> None:
+        self._owned(self._all())
+        if self._profile is None:
+            raise InvalidStateError("no ASTF profile loaded")
+        if self._astf_started is not None:
+            raise InvalidStateError("traffic is already running")
+        self._astf_mult, self._astf_started = request.mult, self._clock()
+        self._latency_pps = request.latency_pps
+        cps = self.CPS_PER_MULT * request.mult
+        for port in self._ports.values():
+            port.state, port.tx_pps = PortState.TRANSMITTING, cps * self.PKTS_PER_FLOW / 2
+            port.stop_at = self._clock() + request.duration if request.duration > 0 else None
+        self._emit(f"ASTF traffic started (mult={request.mult:g})")
+
+    def start(self, request: StartRequest) -> None:
+        try:
+            mult = float(request.mult)
+        except ValueError:
+            raise InvalidStateError("ASTF needs a number as multiplier") from None
+        self.start_astf(AstfStartRequest(mult=mult, duration=request.duration))
+
+    def stop(self, ports: Sequence[int], force: bool = False) -> None:
+        super().stop(self._all(), force=force)
+        now = self._clock()
+        self._astf_flows = self._opened(now)
+        self._astf_started, self._astf_mult = None, 0.0
+
+    def pause(self, ports: Sequence[int]) -> None:
+        raise InvalidStateError("ASTF traffic can't be paused; stop it or change the rate")
+
+    def resume(self, ports: Sequence[int]) -> None:
+        raise InvalidStateError("ASTF traffic can't be paused; stop it or change the rate")
+
+    def update(self, ports: Sequence[int], mult: str, force: bool = False) -> None:
+        self._owned(self._all())
+        try:
+            value = float(mult)
+        except ValueError:
+            raise InvalidStateError(
+                f"ASTF needs a number as multiplier (connections/s factor), got {mult!r}"
+            ) from None
+        if self._astf_started is None:
+            raise InvalidStateError("no ASTF traffic is running")
+        now = self._clock()
+        self._astf_flows, self._astf_started, self._astf_mult = self._opened(now), now, value
+        for port in self._ports.values():
+            port.tx_pps = self.CPS_PER_MULT * value * self.PKTS_PER_FLOW / 2
+
+    def get_astf_stats(self) -> AstfStats:
+        self._require_connected()
+        self._advance()
+        if self._astf_started is not None and all(
+            p.state is not PortState.TRANSMITTING for p in self._ports.values()
+        ):  # duration elapsed
+            self._astf_flows, self._astf_started = self._opened(self._clock()), None
+        now = self._clock()
+        opened = int(self._opened(now))
+        running = self._astf_started is not None
+        cps = self.CPS_PER_MULT * self._astf_mult if running else 0.0
+        active = cps * self.FLOW_SECONDS
+        closed = max(0, opened - int(active))
+
+        def side(tx: int, rx: int) -> AstfSide:
+            return AstfSide(
+                active_flows=active,
+                established_flows=active,
+                connects=opened,
+                closed=closed,
+                tx_bytes=tx,
+                rx_bytes=rx,
+                tx_l7_bps=cps * tx / max(opened, 1) * 8,
+                rx_l7_bps=cps * rx / max(opened, 1) * 8,
+            )
+
+        latency = (
+            [
+                AstfLatency(
+                    port=pid,
+                    tx_pkts=int(self._latency_pps),
+                    rx_pkts=int(self._latency_pps),
+                    min_usec=10,
+                    avg_usec=40,
+                    max_usec=90,
+                    jitter_usec=5,
+                )
+                for pid in self._ports
+            ]
+            if running and self._latency_pps
+            else []
+        )
+        state = "transmitting" if running else ("loaded" if self._profile else "idle")
+        return AstfStats(
+            timestamp=time.time(),
+            profile_state=state,
+            cps=cps,
+            expected_cps=cps,
+            client=side(opened * 300, opened * 30_000),
+            server=side(opened * 30_000, opened * 300),
+            latency=latency,
+        )

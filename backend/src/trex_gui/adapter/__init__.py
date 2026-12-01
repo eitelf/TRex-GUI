@@ -16,11 +16,16 @@ from .errors import (
     PortGroupError,
     PortNotAcquiredError,
     PortOwnedError,
+    ServerModeError,
     ServerNotFoundError,
     TrexGuiError,
 )
-from .fake import FakeTrexAdapter
+from .fake import FakeAstfAdapter, FakeTrexAdapter
 from .models import (
+    AstfLatency,
+    AstfSide,
+    AstfStartRequest,
+    AstfStats,
     ConnectionConfig,
     DiscoveryIdentity,
     Event,
@@ -40,6 +45,11 @@ from .models import (
 )
 
 __all__ = [
+    "AstfLatency",
+    "AstfSide",
+    "AstfStartRequest",
+    "AstfStats",
+    "ServerModeError",
     "DiscoveryIdentity",
     "NeighborInfo",
     "ApiTimeoutError",
@@ -55,6 +65,7 @@ __all__ = [
     "FlowStats",
     "LatencyStats",
     "PgidStats",
+    "FakeAstfAdapter",
     "FakeTrexAdapter",
     "GlobalStats",
     "InvalidProfileError",

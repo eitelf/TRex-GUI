@@ -93,7 +93,7 @@ describe("profile library (#15)", () => {
       profiles: [],
     };
     render(<App />);
-    expect(await screen.findByText(/No profiles found/)).toBeInTheDocument();
+    expect(await screen.findByText(/No STL profiles found/)).toBeInTheDocument();
     expect(screen.getByText(/Custom: \/nope: folder not found/)).toBeInTheDocument();
   });
 

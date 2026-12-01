@@ -148,6 +148,7 @@ export type ErrorCode =
   | "server_not_found"
   | "name_conflict"
   | "invalid_port_group"
+  | "server_mode"
   | "client_not_found"
   | "timeout"
   | "api_version_mismatch"
@@ -166,6 +167,7 @@ export type LiveMessage =
   | { type: "stats"; server: string; data: StatsSnapshot }
   | { type: "ports"; server: string; data: PortInfo[] }
   | { type: "events"; data: TrexEvent[] }
+  | { type: "astf"; server: string; data: AstfStats }
   | { type: "pgids"; server: string; data: PgidStats };
 
 export interface FlowStats {
@@ -223,6 +225,8 @@ export interface ProfileInfo {
   folder: string;
   source: string;
   kind: string;
+  /** "STL" | "ASTF" (#8); null = could not tell */
+  mode: string | null;
   description: string | null;
   tunables: Tunable[];
 }
@@ -237,4 +241,48 @@ export interface ProfileSource {
 export interface ProfileCatalog {
   sources: ProfileSource[];
   profiles: ProfileInfo[];
+}
+
+// --- ASTF (#8) ---------------------------------------------------------------------------
+export interface AstfStartRequest {
+  mult: number;
+  duration?: number;
+  nc?: boolean;
+  latency_pps?: number;
+  ipv6?: boolean;
+}
+
+/** Flow counters of one side (client or server), TCP and UDP added up. */
+export interface AstfSide {
+  active_flows: number;
+  established_flows: number;
+  connects: number;
+  closed: number;
+  tx_bytes: number;
+  rx_bytes: number;
+  tx_l7_bps: number;
+  rx_l7_bps: number;
+  errors: Record<string, number>;
+}
+
+export interface AstfLatency {
+  port: number;
+  tx_pkts: number;
+  rx_pkts: number;
+  min_usec: number;
+  avg_usec: number;
+  max_usec: number;
+  jitter_usec: number;
+  seq_errors: number;
+  histogram: Record<string, number>;
+}
+
+export interface AstfStats {
+  timestamp: number;
+  profile_state: "idle" | "loaded" | "transmitting" | "busy";
+  cps: number;
+  expected_cps: number;
+  client: AstfSide;
+  server: AstfSide;
+  latency: AstfLatency[];
 }

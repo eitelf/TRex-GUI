@@ -25,6 +25,7 @@ import trex_test_server as tts  # noqa: E402  (same folder: TRex base image buil
 ROOT = Path(__file__).resolve().parents[1]
 DEMO = ROOT / "docker" / "demo"
 CONTAINER = "TRex-Demo"
+ASTF_CONTAINER = "TRex-Demo-ASTF"  # second TRex, ASTF mode (#8)
 
 
 def env_value(name: str, default: str) -> str:
@@ -129,9 +130,13 @@ def cmd_status(_: argparse.Namespace) -> None:
         for u in urls():
             print(f"  {u}")
         print(
-            "Profiles: /opt/trex/stl/*.py (TRex examples), /profiles/ (your folder "
-            f"{env_value('TREX_DEMO_PROFILES', './profiles')} in docker/demo)"
+            "Profiles: /opt/trex/stl/*.py and /opt/trex/astf/*.py (TRex examples), /profiles/ "
+            f"(your folder {env_value('TREX_DEMO_PROFILES', './profiles')} in docker/demo)"
         )
+    astf = tts.docker(
+        "inspect", "-f", "{{.State.Status}}", ASTF_CONTAINER, check=False, capture=True
+    ).stdout.strip()
+    print(f"{ASTF_CONTAINER} (TRex in ASTF mode, #8): {astf or 'not created'}")
 
 
 def cmd_logs(a: argparse.Namespace) -> None:

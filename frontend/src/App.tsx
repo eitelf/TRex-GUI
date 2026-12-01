@@ -5,6 +5,7 @@ import { EMPTY_SERVER_LIVE, useLive } from "./api/live";
 import type { ErrorCode, PortInfo, ProfileRequest, ServerState, TrexEvent } from "./api/types";
 import { ErrorBanner } from "./components/ErrorBanner";
 import { EventLog, inView } from "./components/EventLog";
+import { AstfTrafficPanel } from "./components/AstfTrafficPanel";
 import { PortGroupsEditor } from "./components/PortGroupsEditor";
 import { portNames } from "./lib/portGroups";
 import { PortsPanel } from "./components/PortsPanel";
@@ -33,6 +34,13 @@ const THEMES: { value: ThemeChoice; label: string }[] = [
   { value: "dark", label: "Dark" },
 ];
 
+/** "STL" -> "Stateless (STL)", "ASTF" -> "Advanced Stateful (ASTF)" (#8) */
+function modeName(mode: string | undefined): string {
+  if (mode === "ASTF") return "Advanced Stateful (ASTF)";
+  if (mode === "STL") return "Stateless (STL)";
+  return mode ?? "";
+}
+
 function ServerSection({
   server,
   multi,
@@ -47,7 +55,8 @@ function ServerSection({
       <h2 className="server-title">
         {server.name}
         <span className="muted">
-          {server.host}:{server.sync_port} · {server.info?.version}
+          {server.host}:{server.sync_port} · {server.info?.version} ·{" "}
+          <span data-testid={`mode-${server.name}`}>{modeName(server.info?.mode)}</span>
         </span>
       </h2>
       {children}
@@ -96,6 +105,10 @@ export default function App() {
   );
   const shown = shownIds.map((id) => connected.find((s) => s.id === id)!);
   const multi = viewPrefs.multi && shown.length > 1;
+  // TRex modes of the servers shown (#8): the header badge
+  const headerModes = [...new Set(shown.map((s) => s.info?.mode).filter(Boolean))].map((m) =>
+    m === "ASTF" ? "ASTF" : "Stateless",
+  );
 
   // --- ports per server: REST (after commands) or live push, whichever is newer -----------
   const [restPorts, setRestPorts] = useState<Record<string, { ports: PortInfo[]; at: number }>>(
@@ -242,7 +255,11 @@ export default function App() {
     <div className="app">
       <header className="topbar">
         <h1>TRex GUI</h1>
-        <span className="badge">Stateless</span>
+        {headerModes.length > 0 && (
+          <span className="badge" title="TRex mode of the servers shown">
+            {headerModes.join(" + ")}
+          </span>
+        )}
         <nav aria-label="Main" className="tabs">
           {PAGES.map((p) => (
             <a
@@ -317,11 +334,14 @@ export default function App() {
             const sel = selectedOf(s.id);
             const srv = api.server(s.id);
             const ids = [s.id];
+            const astf = s.info?.mode === "ASTF";
+            const allIds = ports.map((p) => p.port_id);
             return (
               <ServerSection key={s.id} server={s} multi={multi}>
                 <PortsPanel
                   ports={ports}
-                  groups={s.effective_port_groups}
+                  groups={astf ? undefined : s.effective_port_groups}
+                  astf={astf}
                   names={portNames(s)}
                   selected={sel}
                   onSelect={(next) => setSelection((m) => ({ ...m, [s.id]: next }))}
@@ -338,8 +358,24 @@ export default function App() {
                     )
                   }
                 />
+                {/* ASTF (#8): one profile for the whole server, no port groups */}
+                {astf && ports.length > 0 && (
+                  <AstfTrafficPanel
+                    ports={ports}
+                    busy={busy}
+                    onAcquireAll={() => run(ids, () => srv.acquire(allIds, false))}
+                    onLoadProfile={(req: ProfileRequest) => run(ids, () => srv.loadProfile(req))}
+                    onClearProfile={() => run(ids, () => srv.removeStreams(allIds))}
+                    onStart={(req) => run(ids, () => srv.astfStart(req))}
+                    onStop={() => {
+                      const t = planStop(s, ports);
+                      if (t) requestStop([t]);
+                    }}
+                    onUpdate={(mult) => run(ids, () => srv.update(allIds, String(mult)))}
+                  />
+                )}
                 {/* groups need the port list (#21); it arrives right after connecting */}
-                {ports.length > 0 && (
+                {!astf && ports.length > 0 && (
                   <PortGroupsEditor
                     ports={ports}
                     names={portNames(s)}
@@ -349,7 +385,8 @@ export default function App() {
                     onSave={(g) => api.setPortGroups(s.id, g).then(refreshServers)}
                   />
                 )}
-                {ports.length > 0 &&
+                {!astf &&
+                  ports.length > 0 &&
                   s.effective_port_groups.map((g) => (
                     <TrafficPanel
                       key={g.name}
@@ -384,6 +421,8 @@ export default function App() {
                       stats={l.stats}
                       history={l.history}
                       pgids={l.pgids}
+                      mode={s.info?.mode}
+                      astf={l.astf}
                       busy={busy}
                       onClearStats={() => run([s.id], () => api.server(s.id).clearStats())}
                     />

@@ -10,6 +10,7 @@ import contextlib
 import functools
 import logging
 import os
+import re
 import socket
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -27,6 +28,7 @@ from .errors import (
     NotConnectedError,
     PortNotAcquiredError,
     PortOwnedError,
+    ServerModeError,
     TrexGuiError,
 )
 from .models import (
@@ -59,6 +61,10 @@ _PORT_STATES = {
     2: PortState.TRANSMITTING,
     3: PortState.PAUSED,
     4: PortState.TRANSMITTING,  # PCAP_TX
+    5: PortState.STREAMS,  # ASTF_LOADED: profile loaded (#8)
+    6: PortState.TRANSMITTING,  # ASTF_PARSE: starting
+    7: PortState.TRANSMITTING,  # ASTF_BUILD: starting
+    8: PortState.TRANSMITTING,  # ASTF_CLEANUP: stopping
 }
 
 
@@ -313,17 +319,12 @@ class STLAdapter(TrexAdapter):
     def _all_ports(self) -> list[int]:
         return list(range(self._c().get_port_count()))
 
-    # --- connection -------------------------------------------------------------------
-    @_translated
-    def connect(self, config: ConnectionConfig) -> ServerInfo:
-        try:
-            api = load_stl_api(self._client_path)
-        except TrexClientNotFoundError as e:
-            raise ClientNotFoundError(str(e)) from e
-        if self._client is not None and self._client.is_connected():
-            self.disconnect()
-        probe_tcp(config.host, config.sync_port, config.sync_timeout or DEFAULT_PROBE_TIMEOUT)
-        client = api.STLClient(
+    # overridden by the ASTF adapter (#8)
+    def _load_api(self) -> Any:
+        return load_stl_api(self._client_path)
+
+    def _new_client(self, api: Any, config: ConnectionConfig) -> Any:
+        return api.STLClient(
             username=config.username,
             server=config.host,
             sync_port=config.sync_port,
@@ -332,9 +333,24 @@ class STLAdapter(TrexAdapter):
             sync_timeout=config.sync_timeout,
             async_timeout=config.async_timeout,
         )
+
+    # --- connection -------------------------------------------------------------------
+    @_translated
+    def connect(self, config: ConnectionConfig) -> ServerInfo:
+        try:
+            api = self._load_api()
+        except TrexClientNotFoundError as e:
+            raise ClientNotFoundError(str(e)) from e
+        if self._client is not None and self._client.is_connected():
+            self.disconnect()
+        probe_tcp(config.host, config.sync_port, config.sync_timeout or DEFAULT_PROBE_TIMEOUT)
+        client = self._new_client(api, config)
         try:
             client.connect()
         except Exception as exc:
+            mode = _mode_mismatch(exc)
+            if mode is not None:  # e.g. an ASTF server: the session retries with that adapter
+                raise ServerModeError(f"the server runs TRex in {mode} mode", mode) from exc
             err = translate_error(exc)
             where = f"{config.host}:{config.sync_port}"
             if type(err) is ConnectionFailedError and "server response" in err.message.lower():
@@ -683,3 +699,10 @@ class _DiscoveryState:
                 NeighborInfo(**vars(n), last_seen=seen) for n, seen in self.table.get(pid)
             ],
         }
+
+
+def _mode_mismatch(exc: Exception) -> str | None:
+    """ "RPC configuration mismatch - server RPC configuration: 'ASTF', client ...: 'STL'" ->
+    "ASTF" (verified on v3.08)."""
+    m = re.search(r"server RPC configuration:\s*'(\w+)'", str(exc))
+    return m.group(1).upper() if m else None

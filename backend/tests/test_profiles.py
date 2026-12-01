@@ -104,6 +104,7 @@ def test_examples_dir_found_in_release_and_export_layouts(tmp_path: Path):
         (interactive / "trex" / "stl" / "api.py").write_text("", encoding="utf-8")
         (root / "external_libs").mkdir()
         (root / "stl").mkdir()
+        (root / "astf").mkdir()
 
     release = tmp_path / "v3.08"
     make(release, release / "automation" / "trex_control_plane" / "interactive")
@@ -112,8 +113,13 @@ def test_examples_dir_found_in_release_and_export_layouts(tmp_path: Path):
     make(export, export / "interactive")
     assert trex_examples_dir(export).resolve() == (export / "stl").resolve()
     assert trex_examples_dir(tmp_path / "nothing") is None
-    labels = [label for label, _ in default_sources(release, [str(tmp_path)])]
-    assert labels[0] == "TRex examples" and labels[1].startswith("Custom: ")
+    assert trex_examples_dir(release, kind="astf") == release / "astf"
+    srcs = default_sources(release, [str(tmp_path)])
+    assert [(s[0], s[2]) for s in srcs[:2]] == [
+        ("TRex examples", "STL"),
+        ("TRex ASTF examples", "ASTF"),
+    ]
+    assert srcs[2][0].startswith("Custom: ") and srcs[2][2] is None
 
 
 def test_api_lists_profiles(tmp_path: Path):
@@ -135,7 +141,7 @@ def test_cli_profile_dirs_from_env(monkeypatch, tmp_path):
     monkeypatch.setenv("TREX_GUI_PROFILE_DIRS", os.pathsep.join([str(tmp_path), "/x/y"]))
     monkeypatch.delenv("TREX_CLIENT_PATH", raising=False)
     s = cli.build_settings(cli.parse_args([]))
-    assert [str(p) for _, p in s.profile_sources] == [str(tmp_path), str(Path("/x/y"))]
+    assert [str(src[1]) for src in s.profile_sources] == [str(tmp_path), str(Path("/x/y"))]
 
 
 @pytest.mark.parametrize("bad", ["", "   "])
@@ -144,3 +150,35 @@ def test_empty_env_profile_dirs(monkeypatch, bad):
 
     monkeypatch.setenv("TREX_GUI_PROFILE_DIRS", bad)
     assert cli.parse_args([]).profile_dir == []
+
+
+ASTF_LIKE = """from trex.astf.api import *
+class Prof1():
+    def get_profile(self, tunables, **kwargs):
+        return ASTFProfile(cap_list=[ASTFCapInfo(file="../avl/x.pcap")])
+def register():
+    return Prof1()
+"""
+
+
+def test_profiles_carry_their_mode(tmp_path: Path):
+    """#8: TRex's astf/ folder lists only Python profiles as ASTF; custom folders are detected."""
+    from trex_gui.profiles import ProfileLibrary
+
+    astf_dir, custom = tmp_path / "astf", tmp_path / "custom"
+    astf_dir.mkdir()
+    custom.mkdir()
+    (astf_dir / "http_simple.py").write_text(ASTF_LIKE, encoding="utf-8")
+    (astf_dir / "cc_http.yaml").write_text("# client config\n", encoding="utf-8")
+    (astf_dir / "nginx.pcap").write_bytes(b"pcap")
+    (custom / "mine_astf.py").write_text(ASTF_LIKE, encoding="utf-8")
+    (custom / "bench.py").write_text(BENCH_LIKE, encoding="utf-8")
+    (custom / "replay.pcap").write_bytes(b"pcap")
+    lib = ProfileLibrary([("TRex ASTF examples", astf_dir, "ASTF"), ("Custom", custom, None)])
+    got = {p.name: p.mode for p in lib.scan().profiles}
+    assert got == {
+        "http_simple.py": "ASTF",
+        "mine_astf.py": "ASTF",
+        "bench.py": "STL",
+        "replay.pcap": "STL",
+    }

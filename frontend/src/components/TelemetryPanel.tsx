@@ -6,8 +6,9 @@
 //   Per-stream (pg_id) – flow and latency statistics, when streams use them
 import { useMemo, useState, type ReactNode } from "react";
 
-import type { PgidStats, PortStats, StatsSnapshot } from "../api/types";
+import type { AstfStats, PgidStats, PortStats, StatsSnapshot } from "../api/types";
 import { formatCount, formatRate, formatRateShort, formatUsec } from "../lib/format";
+import { AstfFlowsCards } from "./AstfFlows";
 import { LineChart, type Sample, type Series } from "./LineChart";
 
 /** "all" = one line per port; "total" = sum of all ports; else a port id */
@@ -139,9 +140,20 @@ interface Props {
   pgids: PgidStats | null;
   onClearStats: () => void;
   busy: boolean;
+  /** TRex mode of the server (#8): ASTF shows flow counters instead of pg_id statistics */
+  mode?: string;
+  astf?: AstfStats | null;
 }
 
-export function TelemetryPanel({ stats, history, pgids, onClearStats, busy }: Props) {
+export function TelemetryPanel({
+  stats,
+  history,
+  pgids,
+  onClearStats,
+  busy,
+  mode,
+  astf = null,
+}: Props) {
   const [scope, setScope] = useState<Scope>("all");
   const [measure, setMeasure] = useState<Measure>("bps_l1");
   const [windowSec, setWindowSec] = useState(60);
@@ -328,12 +340,16 @@ export function TelemetryPanel({ stats, history, pgids, onClearStats, busy }: Pr
         </div>
       </Card>
 
-      <Card
-        title="Per-stream statistics (pg_id)"
-        note="Only for streams that carry flow or latency statistics (a packet group id, pg_id)."
-      >
-        <PgidSection pgids={pgids} />
-      </Card>
+      {mode === "ASTF" ? (
+        <AstfFlowsCards stats={astf} />
+      ) : (
+        <Card
+          title="Per-stream statistics (pg_id)"
+          note="Only for streams that carry flow or latency statistics (a packet group id, pg_id)."
+        >
+          <PgidSection pgids={pgids} />
+        </Card>
+      )}
     </div>
   );
 }

@@ -3,6 +3,8 @@
 import { vi } from "vitest";
 
 import type {
+  AstfSide,
+  AstfStats,
   PortGroup,
   PortInfo,
   PortStats,
@@ -132,6 +134,7 @@ export function installFakeBridge(
     portsBy: {} as Record<string, PortInfo[]>,
     events: [] as TrexEvent[],
     catalog: CATALOG as ProfileCatalog,
+    astf: astfStats(),
   };
   const calls: Call[] = [];
   const handlers = new Map<string, Handler>();
@@ -185,6 +188,7 @@ export function installFakeBridge(
     },
     "GET /ports": (_b, id) => ({ json: (id && state.portsBy[id]) ?? state.ports }),
     "GET /events": () => ({ json: state.events }),
+    "GET /astf/stats": () => ({ json: state.astf }),
     "GET /profiles": () => ({ json: state.catalog }),
     "POST /events/clear": () => {
       state.events = [];
@@ -302,6 +306,7 @@ export const CATALOG: ProfileCatalog = {
   sources: [
     { label: "TRex examples", path: "/opt/trex/stl", count: 3, error: null },
     { label: "Custom: /profiles", path: "/profiles", count: 1, error: null },
+    { label: "TRex ASTF examples", path: "/opt/trex/astf", count: 1, error: null },
   ],
   profiles: [
     {
@@ -310,6 +315,7 @@ export const CATALOG: ProfileCatalog = {
       folder: "",
       source: "TRex examples",
       kind: "py",
+      mode: "STL",
       description: null,
       tunables: [],
     },
@@ -319,6 +325,7 @@ export const CATALOG: ProfileCatalog = {
       folder: "",
       source: "TRex examples",
       kind: "py",
+      mode: "STL",
       description: "Benchmark profile with selectable field engine",
       tunables: [
         { name: "size", default: "64", type: "int", choices: null, required: false, help: "packet size" },
@@ -332,6 +339,7 @@ export const CATALOG: ProfileCatalog = {
       folder: "hlt",
       source: "TRex examples",
       kind: "py",
+      mode: "STL",
       description: "HLT UDP ports",
       tunables: [],
     },
@@ -341,8 +349,46 @@ export const CATALOG: ProfileCatalog = {
       folder: "",
       source: "Custom: /profiles",
       kind: "yaml",
+      mode: "STL",
       description: "My own profile",
+      tunables: [],
+    },
+    {
+      path: "/opt/trex/astf/http_simple.py",
+      name: "http_simple.py",
+      folder: "",
+      source: "TRex ASTF examples",
+      kind: "py",
+      mode: "ASTF",
+      description: "HTTP flows from a capture",
       tunables: [],
     },
   ],
 };
+
+/** An ASTF stats sample (#8). */
+export function astfStats(over: Partial<AstfStats> = {}): AstfStats {
+  const side = (o: Partial<AstfSide> = {}): AstfSide => ({
+    active_flows: 0,
+    established_flows: 0,
+    connects: 0,
+    closed: 0,
+    tx_bytes: 0,
+    rx_bytes: 0,
+    tx_l7_bps: 0,
+    rx_l7_bps: 0,
+    errors: {},
+    ...o,
+  });
+  return {
+    timestamp: 1_700_000_000,
+    profile_state: "idle",
+    cps: 0,
+    expected_cps: 0,
+    client: side(),
+    server: side(),
+    latency: [],
+    ...over,
+  };
+}
+

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ast
 import os
+import re
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -35,6 +36,7 @@ class ProfileInfo(BaseModel):
     folder: str  # relative folder ("" for the root)
     source: str  # source label, e.g. "TRex examples"
     kind: str  # py | yaml | pcap
+    mode: str | None = None  # "STL" | "ASTF" (#8); None = could not tell
     description: str | None = None
     tunables: list[Tunable] = Field(default_factory=list)
 
@@ -52,6 +54,15 @@ class ProfileCatalog(BaseModel):
 
 
 # --- static analysis of Python profiles --------------------------------------------------
+def profile_mode(source: str) -> str | None:
+    """STL or ASTF by what the profile uses (#8): ASTF profiles build ASTFProfile objects."""
+    if "trex.astf" in source or re.search(r"\bASTF[A-Z]\w*\(", source):
+        return "ASTF"
+    if re.search(r"trex\.stl|trex_stl_lib|\bSTL[A-Z]\w*\(", source):
+        return "STL"
+    return None
+
+
 def _literal_text(node: ast.AST | None) -> str | None:
     if node is None:
         return None
@@ -162,16 +173,24 @@ class _Cached:
 class ProfileLibrary:
     """Scans the configured folders; results are cached per file (mtime + size)."""
 
-    def __init__(self, sources: list[tuple[str, Path]]) -> None:
-        self.sources = sources
+    def __init__(
+        self, sources: list[tuple[str, Path]] | list[tuple[str, Path, str | None]]
+    ) -> None:
+        # (label, folder[, mode]): mode = "STL"/"ASTF" for TRex's example folders, else detected
+        self.sources = [(s[0], s[1], s[2] if len(s) > 2 else None) for s in sources]
         self._cache: dict[Path, _Cached] = {}
         self._lock = threading.Lock()
 
-    def _analyze(self, label: str, root: Path, path: Path) -> ProfileInfo | None:
+    def _analyze(
+        self, label: str, root: Path, path: Path, source_mode: str | None = None
+    ) -> ProfileInfo | None:
         rel = path.relative_to(root).as_posix()
         kind = path.suffix.lower().lstrip(".")
         kind = {"yml": "yaml", "cap": "pcap"}.get(kind, kind)
+        if source_mode == "ASTF" and kind != "py":
+            return None  # ASTF folder: pcaps and client configs are data, not profiles
         description, tunables = None, []
+        mode = source_mode if kind == "py" else "STL"  # only STL plays yaml/pcap profiles
         if kind == "py":
             try:
                 text = path.read_text(encoding="utf-8", errors="replace")
@@ -180,6 +199,7 @@ class ProfileLibrary:
             is_profile, description, tunables = analyze_python(text)
             if not is_profile:
                 return None  # helper module, not a profile
+            mode = mode or profile_mode(text)
         elif kind == "yaml":
             try:
                 description = _comment_description(
@@ -196,6 +216,7 @@ class ProfileLibrary:
             folder=folder,
             source=label,
             kind=kind,
+            mode=mode,
             description=description,
             tunables=tunables,
         )
@@ -204,7 +225,7 @@ class ProfileLibrary:
         sources: list[ProfileSource] = []
         profiles: list[ProfileInfo] = []
         with self._lock:
-            for label, root in self.sources:
+            for label, root, source_mode in self.sources:
                 src = ProfileSource(label=label, path=str(root))
                 sources.append(src)
                 if not root.is_dir():
@@ -227,7 +248,9 @@ class ProfileLibrary:
                             st.st_size,
                         ):
                             cached = _Cached(
-                                st.st_mtime_ns, st.st_size, self._analyze(label, root, path)
+                                st.st_mtime_ns,
+                                st.st_size,
+                                self._analyze(label, root, path, source_mode),
                             )
                             self._cache[path] = cached
                         if cached.info:
@@ -244,15 +267,19 @@ class ProfileLibrary:
 
 def default_sources(
     client_path: str | os.PathLike[str] | None, extra_dirs: list[str] | None
-) -> list[tuple[str, Path]]:
-    """TRex examples (``stl/`` of the release that provides the client) + custom folders."""
+) -> list[tuple[str, Path, str | None]]:
+    """TRex examples (``stl/`` and ``astf/`` of the release that provides the client) +
+    custom folders (mode detected per profile)."""
     from .adapter.trex_loader import trex_examples_dir
 
-    out: list[tuple[str, Path]] = []
+    out: list[tuple[str, Path, str | None]] = []
     examples = trex_examples_dir(client_path)
     if examples is not None:
-        out.append(("TRex examples", examples))
+        out.append(("TRex examples", examples, "STL"))
+    astf = trex_examples_dir(client_path, kind="astf")
+    if astf is not None:
+        out.append(("TRex ASTF examples", astf, "ASTF"))
     for d in extra_dirs or []:
         p = Path(d).expanduser()
-        out.append((f"Custom: {p}", p))
+        out.append((f"Custom: {p}", p, None))
     return out

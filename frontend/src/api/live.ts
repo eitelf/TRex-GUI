@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import type {
+  AstfStats,
   LiveMessage,
   PgidStats,
   PortInfo,
@@ -17,6 +18,8 @@ export interface ServerLive {
   stats: StatsSnapshot | null;
   history: StatsSnapshot[]; // oldest first, capped (telemetry charts, #9)
   pgids: PgidStats | null;
+  /** ASTF servers only (#8) */
+  astf: AstfStats | null;
 }
 
 export interface LiveState {
@@ -36,6 +39,7 @@ export const EMPTY_SERVER_LIVE: ServerLive = {
   stats: null,
   history: [],
   pgids: null,
+  astf: null,
 };
 
 export const EMPTY_LIVE: LiveState = {
@@ -79,6 +83,8 @@ export function reduceLive(state: LiveState, msg: LiveMessage): LiveState {
       });
     case "pgids":
       return patch(state, msg.server, (s) => ({ ...s, pgids: msg.data }));
+    case "astf":
+      return patch(state, msg.server, (s) => ({ ...s, astf: msg.data }));
     case "events":
       return { ...state, events: [...state.events, ...msg.data].slice(-MAX_EVENTS) };
     default:

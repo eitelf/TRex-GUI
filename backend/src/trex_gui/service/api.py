@@ -28,6 +28,8 @@ from pydantic import BaseModel, Field
 from .. import __version__
 from ..adapter import TrexAdapter, TrexGuiError
 from ..adapter.models import (
+    AstfStartRequest,
+    AstfStats,
     DiscoveryIdentity,
     Event,
     EventSeverity,
@@ -53,6 +55,7 @@ log = logging.getLogger("trex_gui.bridge")
 # TrexGuiError.code -> HTTP status
 HTTP_STATUS = {
     "not_connected": 409,
+    "server_mode": 409,
     "connection_failed": 502,
     "client_not_found": 503,
     "timeout": 504,
@@ -75,7 +78,9 @@ class BridgeSettings:
     static_dir: Path | None = None  # built UI (frontend/dist)
     event_history: int = 500
     # profile library (#15): (label, folder) pairs, e.g. TRex examples + custom folders
-    profile_sources: list[tuple[str, Path]] = field(default_factory=list)
+    profile_sources: list[tuple[str, Path] | tuple[str, Path, str | None]] = field(
+        default_factory=list
+    )
     # server database (#18): JSON file; None = in memory only (tests)
     servers_file: Path | None = None
     # entries created on first start when the database is empty (e.g. demo mode)
@@ -182,14 +187,20 @@ class Hub:
 
 
 def create_app(
-    adapter_factory: Callable[[], TrexAdapter], settings: BridgeSettings | None = None
+    adapter_factory: Callable[[], TrexAdapter],
+    settings: BridgeSettings | None = None,
+    mode_factories: dict[str, Callable[[], TrexAdapter]] | None = None,
 ) -> FastAPI:
+    """``adapter_factory`` makes the STL adapter; ``mode_factories`` the adapters for other
+    TRex modes ({"ASTF": ...}), used when a server answers that it runs that mode (#8)."""
     settings = settings or BridgeSettings()
     store = ServerStore(settings.servers_file)
-    if not store.list():
-        for seed in settings.seed_servers:
+    # seed entries are added when no entry of that name exists (e.g. a new demo server)
+    known = {e.name.casefold() for e in store.list()}
+    for seed in settings.seed_servers:
+        if seed.name.casefold() not in known:
             store.create(seed)
-    sessions = SessionManager(adapter_factory)
+    sessions = SessionManager(adapter_factory, mode_factories)
     hub = Hub(settings.event_history)
 
     def server_state(e: ServerEntry, live: dict) -> ServerState:
@@ -228,6 +239,13 @@ def create_app(
             {"type": "ports", **tag, "data": [p.model_dump(mode="json") for p in ports]}
         )
         await hub.broadcast({"type": "pgids", **tag, "data": pgids.model_dump(mode="json")})
+        if s.adapter.mode == "ASTF":  # flow counters and latency (#8)
+            try:
+                astf: AstfStats = await s.call(s.adapter.get_astf_stats)
+            except TrexGuiError as e:
+                await hub.record([_error_event("bridge", e.message, server=server_id)])
+            else:
+                await hub.broadcast({"type": "astf", **tag, "data": astf.model_dump(mode="json")})
         for ev in events:
             ev.server = server_id
         await hub.record(events)
@@ -474,6 +492,16 @@ def create_app(
     async def stop(sid: str, body: StopBody) -> None:
         """Stop traffic; ``force`` also stops ports owned by others (takeover, #16)."""
         await call(sid, "stop", body.ports, force=body.force)
+
+    @app.post("/api/servers/{sid}/astf/start", status_code=204, responses=errors)
+    async def astf_start(sid: str, body: AstfStartRequest) -> None:
+        """Start the loaded ASTF profile on all ports (#8)."""
+        await call(sid, "start_astf", body)
+
+    @app.get("/api/servers/{sid}/astf/stats", response_model=AstfStats, responses=errors)
+    async def astf_stats(sid: str) -> AstfStats:
+        """Client/server flow counters and latency of an ASTF server (#8)."""
+        return await call(sid, "get_astf_stats")
 
     @app.post("/api/servers/{sid}/traffic/pause", status_code=204, responses=errors)
     async def pause(sid: str, body: PortsBody) -> None:

@@ -77,12 +77,15 @@ jobs:
         run: python scripts/trex_test_server.py start --name trex-gui-server2 --rpc-port 14501 --async-port 14500
       - name: Start a 4-port TRex (port groups, #21)
         run: python scripts/trex_test_server.py start --name trex-gui-server4 --rpc-port 24501 --async-port 24500 --ports 4
+      - name: Start a TRex in ASTF mode (#8)
+        run: python scripts/trex_test_server.py start --name trex-gui-astf --rpc-port 34501 --async-port 34500 --mode astf
       - name: Integration tests
         working-directory: backend
         env:
           TREX_SERVER: 127.0.0.1
           TREX_SERVER2: 127.0.0.1:14501:14500
           TREX_SERVER4: 127.0.0.1:24501:24500
+          TREX_SERVER_ASTF: 127.0.0.1:34501:34500
           TREX_CLIENT_PATH: ${{ github.workspace }}/.trex-client
         run: python -m pytest -m integration -q -W ignore tests/integration
       - uses: actions/setup-node@v7
@@ -102,6 +105,7 @@ jobs:
           E2E_TREX_HOST: 127.0.0.1
           E2E_TREX2: 127.0.0.1:14501:14500
           E2E_TREX4: 127.0.0.1:24501:24500
+          E2E_TREX_ASTF: 127.0.0.1:34501:34500
           E2E_PYTHON: python
           TREX_CLIENT_PATH: ${{ github.workspace }}/.trex-client
         run: npm run e2e
@@ -118,6 +122,7 @@ jobs:
         run: |
           python scripts/trex_test_server.py logs
           python scripts/trex_test_server.py logs --name trex-gui-server4
+          python scripts/trex_test_server.py logs --name trex-gui-astf
 
   trex-client:
     name: TRex client + all example profiles (${{ matrix.os }}, py${{ matrix.python }})

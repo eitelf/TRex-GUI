@@ -16,7 +16,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from . import __version__
-from .adapter import FakeTrexAdapter, TrexAdapter
+from .adapter import FakeAstfAdapter, FakeTrexAdapter, TrexAdapter
 from .profiles import default_sources
 from .servers import ServerEntryIn
 from .service.api import BridgeSettings, create_app, is_loopback
@@ -118,8 +118,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--seed-server",
         action="append",
         default=[x for x in (_env("TREX_GUI_SEED_SERVERS", "") or "").split(";") if x.strip()],
-        help="NAME=HOST[:RPC[:ASYNC]] added to the server database when it is empty "
-        "(repeatable) [TREX_GUI_SEED_SERVERS, ';' separated]",
+        help="NAME=HOST[:RPC[:ASYNC]] added to the server database when no entry has that "
+        "name (repeatable) [TREX_GUI_SEED_SERVERS, ';' separated]",
     )
     p.add_argument(
         "--demo",
@@ -187,8 +187,11 @@ def parse_seed(text: str) -> ServerEntryIn:
 def build_settings(args: argparse.Namespace) -> BridgeSettings:
     data_dir = args.data_dir or default_data_dir()
     seed = [parse_seed(x) for x in args.seed_server]
-    if args.demo and not seed:  # something to click on in demo mode (#18)
-        seed = [ServerEntryIn(name="Demo TRex (simulated)", host="demo.trex.local")]
+    if args.demo and not seed:  # something to click on in demo mode (#18, #8)
+        seed = [
+            ServerEntryIn(name="Demo TRex (simulated)", host="demo.trex.local"),
+            ServerEntryIn(name="Demo TRex ASTF (simulated)", host="demo-astf.trex.local"),
+        ]
     return BridgeSettings(
         stats_interval=args.stats_interval,
         token=args.token,
@@ -209,6 +212,19 @@ def adapter_factory(args: argparse.Namespace) -> Callable[[], TrexAdapter]:
         return STLAdapter(client_path=args.client_path)
 
     return real
+
+
+def mode_factories(args: argparse.Namespace) -> dict[str, Callable[[], TrexAdapter]]:
+    """Adapters for servers that run another TRex mode than STL (#8)."""
+    if args.demo:
+        return {"ASTF": lambda: FakeAstfAdapter(port_count=4)}
+
+    def astf() -> TrexAdapter:
+        from .adapter.astf import ASTFAdapter
+
+        return ASTFAdapter(client_path=args.client_path)
+
+    return {"ASTF": astf}
 
 
 # --- HTTP -> HTTPS redirect -----------------------------------------------------------
@@ -302,7 +318,7 @@ def main(argv: list[str] | None = None) -> None:
 
     args = parse_args(argv)
     settings = build_settings(args)
-    app = create_app(adapter_factory(args), settings)
+    app = create_app(adapter_factory(args), settings, mode_factories(args))
     shown = _display_host(args.host)
 
     tls: tuple[Path, Path, bool] | None = None

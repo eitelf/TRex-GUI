@@ -1,7 +1,7 @@
 # TRex-GUI
 
-An API-first web GUI for [Cisco TRex](https://github.com/cisco-system-traffic-generator/trex-core),
-starting with Stateless (STL) mode.
+An API-first web GUI for [Cisco TRex](https://github.com/cisco-system-traffic-generator/trex-core)
+in Stateless (STL) and Advanced Stateful (ASTF) mode.
 
 > **Status:** MVP in progress. Done: adapter layer, bridge API, Docker test server, and the UI
 > for connecting, ports, STL traffic control, live telemetry (incl. pg_id latency) and the event
@@ -63,6 +63,9 @@ python scripts/trex_test_server.py start
 python scripts/trex_test_server.py export-client
 cd backend
 export TREX_SERVER=127.0.0.1 TREX_CLIENT_PATH=../.trex-client
+# ASTF (#8): python ../scripts/trex_test_server.py start --name trex-gui-astf \
+#   --rpc-port 34501 --async-port 34500 --mode astf
+export TREX_SERVER_ASTF=127.0.0.1:34501:34500
 python -m pytest -m integration tests/integration
 python ../scripts/trex_test_server.py stop
 ```
@@ -113,7 +116,7 @@ options (each also settable as an environment variable, see `trex-gui --help`):
 | `--tls-cert`, `--tls-key` | `TREX_GUI_TLS_CERT`, `TREX_GUI_TLS_KEY` | self-signed | custom PEM certificate (chain) and key; implies `--https` |
 | `--tls-san` | `TREX_GUI_TLS_SAN` | host names | extra names/IPs for the self-signed certificate |
 | `--data-dir` | `TREX_GUI_DATA_DIR` | `~/.local/share/trex-gui` (service: `/var/lib/trex-gui`) | server database (`servers.json`) and the self-signed certificate |
-| `--seed-server` | `TREX_GUI_SEED_SERVERS` | — | `NAME=HOST[:RPC[:ASYNC]]` added when the server database is empty |
+| `--seed-server` | `TREX_GUI_SEED_SERVERS` | — | `NAME=HOST[:RPC[:ASYNC]]` added when no server of that name exists |
 | `--client-path` | `TREX_CLIENT_PATH` | — | TRex release directory (Python client) |
 | `--profile-dir` | `TREX_GUI_PROFILE_DIRS` | — | extra profile folders for the profile library (repeatable; env: `:`/`;`-separated) |
 | `--demo` | `TREX_GUI_DEMO=1` | off | simulated TRex |
@@ -163,6 +166,20 @@ capabilities, platform). Discovery needs the port to be owned by this GUI. It ru
 filtered service mode, so test traffic keeps running, but the discovery frames show up in
 the port counters (D-023).
 
+**ASTF (Advanced Stateful):** a TRex server runs either STL or ASTF. The GUI tells them apart
+on connect, with nothing to set per server, and shows the mode in the header. On an ASTF
+server the Traffic Profile page shows one *ASTF* card for the whole server. You:
+
+- load one profile (the library then lists only ASTF profiles, e.g. TRex's `astf/`
+  examples);
+- start it with a multiplier (a factor on the profile's connections per second), a
+  duration, a latency rate and the *no close* / IPv6 options;
+- change the rate while it runs, then stop and clear the profile.
+
+There is no pause in ASTF. TRex runs the client side of every flow on the even ports and
+the server side on the odd ports. Telemetry adds *Flows (ASTF)* (client vs server
+connections, active flows, bytes, errors and drops) and *Latency (ASTF)* (D-025).
+
 **Stopping traffic:** the red **Stop traffic** button in the header is active on every page
 whenever any port on the TRex server is sending, whoever started it (this GUI, the TRex
 console, another GUI or a script). TRex only lets a port's owner stop it, so for traffic
@@ -184,6 +201,8 @@ below, or pick unprivileged ports for a quick try: `trex-gui --port 8080`.
 A permanent all-in-one container for testing and demos on your own machine. It runs TRex
 v3.08 with **4 ports** (0↔1 and 2↔3 looped to each other, so you can try port groups and
 run different profiles at the same time) **and** the GUI, already set up to use that TRex.
+A second container, **TRex-Demo-ASTF**, runs a TRex in ASTF mode. The GUI lists it as
+"TRex-Demo ASTF" (local tools: `127.0.0.1:4511`).
 It restarts on its own after a crash, a Docker restart or a reboot (D-016).
 
 ```sh

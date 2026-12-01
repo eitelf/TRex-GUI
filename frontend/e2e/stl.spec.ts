@@ -558,3 +558,61 @@ test("port groups: two groups at once, then one group of two pairs, on a 4-port 
   await expect(groups.getByText(/Using TRex's default pairs/)).toBeVisible();
   await disconnectServer(page, Q);
 });
+
+const ASTF_SERVER = process.env.E2E_TREX_ASTF; // "host:rpc:async" of a TRex in ASTF mode (#8)
+
+test("ASTF: HTTP flows from the TRex example, counters and latency (#8)", async ({ page }) => {
+  test.skip(!ASTF_SERVER, "E2E_TREX_ASTF (TRex in ASTF mode) not set");
+  const [hostA, rpcA, asyncA] = ASTF_SERVER!.split(":");
+  const A = "E2E TRex ASTF";
+  await openFresh(page);
+  await connectServer(page, A, { host: hostA, rpc: Number(rpcA), async: Number(asyncA) });
+  await openPage(page, "Traffic Profile");
+  await expect(page.getByTestId(`mode-${A}`)).toHaveText("Advanced Stateful (ASTF)");
+  await expect(page.getByRole("region", { name: "Port groups", exact: true })).toHaveCount(0);
+  await expect(page.getByTestId("role-0")).toHaveText("Client side");
+  await expect(page.getByTestId("role-1")).toHaveText("Server side");
+
+  // ASTF takes the whole server (a previous run may have left an owner)
+  await page.getByRole("button", { name: "Force acquire…" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Force acquire" }).click();
+  await expect(youTags(page)).toHaveCount(2);
+  const card = page.getByRole("region", { name: "Traffic ASTF", exact: true });
+  const clear = card.getByRole("button", { name: "Clear profile" });
+  if (await clear.isEnabled()) await clear.click(); // leftovers of an earlier run
+
+  const library = card.getByRole("listbox", { name: "Profile library" });
+  await expect(card.getByLabel("Profile source")).toContainText(/TRex ASTF examples \(\d+\)/);
+  await card.getByLabel("Search profiles").fill("http_simple");
+  await library.selectOption({ label: "http_simple.py" });
+  await card.getByRole("button", { name: "Load profile" }).click();
+  await expect(card.getByTestId("astf-summary")).toContainText("profile loaded", { timeout: 30_000 });
+
+  await card.getByLabel(/^Multiplier/).fill("20");
+  await card.getByLabel("Latency (packets/s)").fill("100");
+  await card.getByRole("button", { name: "Start", exact: true }).click();
+  await expect(state(page, 0)).toHaveText("Transmitting");
+  await expect(state(page, 1)).toHaveText("Transmitting");
+
+  await openPage(page, "Telemetry");
+  const flows = page.getByRole("region", { name: "Flows (ASTF)", exact: true });
+  await expect(flows.getByTestId("astf-Connections")).not.toContainText(/^Connections0 opened/, {
+    timeout: 30_000,
+  });
+  await expect(flows.getByTestId("astf-tiles")).toContainText("running");
+  await expect(page.getByTestId("astf-latency-1")).toContainText(/µs|ms/, { timeout: 30_000 });
+  await shot(page, "astf-telemetry");
+
+  await openPage(page, "Traffic Profile");
+  await card.getByLabel(/^Multiplier/).fill("40");
+  await card.getByRole("button", { name: "Update rate" }).click();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await card.getByRole("button", { name: "Stop", exact: true }).click();
+  await expect(card.getByTestId("astf-summary")).toContainText("profile loaded", { timeout: 30_000 });
+  await card.getByRole("button", { name: "Clear profile" }).click();
+  await expect(card.getByTestId("astf-summary")).toContainText("no profile loaded");
+  await page.getByLabel("Select all ports").check();
+  await page.getByRole("button", { name: "Release" }).click();
+  await expect(youTags(page)).toHaveCount(0);
+  await disconnectServer(page, A);
+});
