@@ -37,6 +37,30 @@ class PortState(str, Enum):
     UNKNOWN = "unknown"
 
 
+class NeighborInfo(BaseModel):
+    """A device seen on a port via LLDP or CDP (#26)."""
+
+    protocol: str = Field(description='"LLDP" or "CDP"')
+    chassis_id: str | None = None
+    port_id: str | None = None
+    port_description: str | None = None
+    system_name: str | None = None
+    system_description: str | None = None
+    platform: str | None = None
+    management_address: str | None = None
+    capabilities: list[str] = Field(default_factory=list)
+    ttl: int | None = None
+    last_seen: float = Field(description="unix time of the last frame from this neighbor")
+
+
+class DiscoveryIdentity(BaseModel):
+    """How our ports introduce themselves in LLDP/CDP (#26)."""
+
+    system_name: str = "TRex"
+    system_description: str = "TRex traffic generator (TRex GUI)"
+    port_names: dict[int, str] = Field(default_factory=dict)
+
+
 class PortInfo(BaseModel):
     port_id: int
     driver: str | None = None
@@ -50,6 +74,11 @@ class PortInfo(BaseModel):
     src_mac: str | None = None
     src_ipv4: str | None = None
     stream_count: int = 0
+    # LLDP/CDP (#26): switched on for this port / actually running / why not / neighbors
+    discovery: bool = False
+    discovery_active: bool = False
+    discovery_note: str | None = None
+    neighbors: list[NeighborInfo] = Field(default_factory=list)
 
 
 class ProfileRequest(BaseModel):

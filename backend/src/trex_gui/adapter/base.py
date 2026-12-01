@@ -11,6 +11,7 @@ from collections.abc import Sequence
 
 from .models import (
     ConnectionConfig,
+    DiscoveryIdentity,
     Event,
     PgidStats,
     PortInfo,
@@ -91,3 +92,9 @@ class TrexAdapter(ABC):
     @abstractmethod
     def get_pgid_stats(self) -> PgidStats:
         """Flow/latency statistics for all active packet group ids (empty if none)."""
+
+    def sync_discovery(self, ports: Sequence[int], identity: DiscoveryIdentity) -> None:
+        """Keep LLDP/CDP discovery running on exactly ``ports`` (#26): listen for neighbors
+        and advertise ``identity`` on the ones this session owns, stop it on all others.
+        Called periodically by the bridge; adapters without discovery ignore it."""
+        return None

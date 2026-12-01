@@ -162,6 +162,15 @@ can run different profiles on different groups at once. The profile is loaded "f
 the sources and "reverse" on the destinations. The ports table shows each port's group and
 role. Groups are stored per server, with its entry on the GUI server (D-021, D-022).
 
+**Port names and neighbors (LLDP/CDP):** in the ports table you can **Rename** a port (for
+example "to DUT eth1"). The name is shown wherever ports are listed and is stored per
+server. Tick a port's **Neighbor (LLDP/CDP)** switch to see what is connected to it: the
+port listens for LLDP and CDP and advertises itself (port number and name, the server's
+name) every 30 s. A *Neighbors* table lists the details (system, port, management address,
+capabilities, platform). Discovery needs the port to be owned by this GUI. It runs TRex's
+filtered service mode, so test traffic keeps running, but the discovery frames show up in
+the port counters (D-023).
+
 **Stopping traffic:** the red **Stop traffic** button in the header is active on every page
 whenever any port on the TRex server is sending, whoever started it (this GUI, the TRex
 console, another GUI or a script). TRex only lets a port's owner stop it, so for traffic

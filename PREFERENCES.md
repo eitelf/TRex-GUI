@@ -47,6 +47,8 @@ silently drifting.
   destination, never uneven counts (stated 2026-11-29 / 2026-12-01).
 - Per-port counters: **small tables, TX and RX side by side**, not one wide table (#22,
   2026-12-01).
+- **LLDP/CDP discovery is a per-port switch**, off by default (#26, 2026-12-01). Ports can be
+  named; group and role are separate columns (#25).
 - **TRex-Demo runs 4 ports** so groups and parallel profiles can be tried (2026-12-01).
 
 ## Testing depth

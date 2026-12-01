@@ -36,7 +36,29 @@ export interface ServerState {
   connected: boolean;
   info: ServerInfo | null;
   port_groups: PortGroup[] | null; // null = TRex's default pairs
+  /** per-port name and LLDP/CDP switch (#25, #26); ports with defaults are absent */
+  port_settings: Record<string, PortSettings>;
   effective_port_groups: PortGroup[];
+}
+
+export interface PortSettings {
+  name: string | null;
+  discovery: boolean;
+}
+
+/** A device seen on a port via LLDP or CDP (#26). */
+export interface NeighborInfo {
+  protocol: string;
+  chassis_id: string | null;
+  port_id: string | null;
+  port_description: string | null;
+  system_name: string | null;
+  system_description: string | null;
+  platform: string | null;
+  management_address: string | null;
+  capabilities: string[];
+  ttl: number | null;
+  last_seen: number;
 }
 
 export interface ServerInfo {
@@ -64,6 +86,11 @@ export interface PortInfo {
   src_mac: string | null;
   src_ipv4: string | null;
   stream_count: number;
+  /** LLDP/CDP (#26): switched on / running / why not / neighbors */
+  discovery: boolean;
+  discovery_active: boolean;
+  discovery_note: string | null;
+  neighbors: NeighborInfo[];
 }
 
 export interface ProfileRequest {

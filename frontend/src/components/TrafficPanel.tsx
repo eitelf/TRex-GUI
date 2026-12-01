@@ -32,6 +32,8 @@ interface Props {
   group: PortGroup;
   /** all ports of the server */
   ports: PortInfo[];
+  /** manual port names (#25) */
+  names?: Record<number, string>;
   busy: boolean;
   onAcquire: (ids: number[]) => void;
   onLoadProfile: (req: ProfileRequest) => Promise<boolean>;
@@ -46,6 +48,8 @@ interface Props {
 export function TrafficPanel(props: Props) {
   const { group, ports, busy } = props;
   const groupIds = groupPortIds(group);
+  const named = (ids: number[]) =>
+    ids.map((id) => (props.names?.[id] ? `${id} (${props.names[id]})` : `${id}`)).join(", ");
   const groupPorts = ports.filter((p) => groupIds.includes(p.port_id));
   const missing = groupIds.filter((id) => !ports.some((p) => p.port_id === id));
   const ids = txPorts(group); // ports that transmit
@@ -117,7 +121,7 @@ export function TrafficPanel(props: Props) {
         <div>
           <h2>Traffic · {group.name}</h2>
           <p className="card-note" data-testid={`group-summary-${group.name}`}>
-            Source {group.src.join(", ")} → destination {group.dst.join(", ")} (pairs{" "}
+            Source {named(group.src)} → destination {named(group.dst)} (pairs{" "}
             {pairsText(group)}) ·{" "}
             {group.bidirectional ? "both directions" : "one direction (source → destination)"} ·{" "}
             {groupIds.map((id) => `port ${id} ${stateOf(id)}`).join(", ")}

@@ -400,3 +400,45 @@ def test_profile_directions_over_api(client, made):
     )
     assert r.status_code == 204, r.text
     assert (made[-1]._ports[1].direction, made[-1]._ports[0].direction) == (0, 1)
+
+
+# --- port names and LLDP/CDP discovery (#25, #26) -----------------------------------------
+def test_port_names_set_clear_and_validate(client):
+    sid = connect(client)
+    r = client.put(f"/api/servers/{sid}/ports/1/settings", json={"name": " to DUT eth1 "})
+    assert r.status_code == 200, r.text
+    assert r.json()["port_settings"] == {"1": {"name": "to DUT eth1", "discovery": False}}
+    # only the given fields change
+    client.put(f"/api/servers/{sid}/ports/1/settings", json={"discovery": True})
+    s = client.get("/api/servers").json()[0]
+    assert s["port_settings"]["1"] == {"name": "to DUT eth1", "discovery": True}
+    # names survive an edit of the server entry
+    client.put(f"/api/servers/{sid}", json={"name": "Renamed", "host": "10.0.0.1"})
+    assert client.get("/api/servers").json()[0]["port_settings"]["1"]["name"] == "to DUT eth1"
+    # clearing both drops the entry
+    client.put(f"/api/servers/{sid}/ports/1/settings", json={"name": "", "discovery": False})
+    assert client.get("/api/servers").json()[0]["port_settings"] == {}
+    # validation
+    assert client.put(f"/api/servers/{sid}/ports/7/settings", json={"name": "x"}).status_code == 422
+    r = client.put(f"/api/servers/{sid}/ports/0/settings", json={"name": "x" * 65})
+    assert r.status_code == 422
+
+
+def test_discovery_finds_the_looped_peer_with_its_name(client):
+    sid = connect(client)
+    for p, name in ((0, "west"), (1, "east")):
+        client.put(f"/api/servers/{sid}/ports/{p}/settings", json={"name": name, "discovery": True})
+    ports = client.get(f"/api/servers/{sid}/ports").json()
+    assert ports[0]["discovery"] and not ports[0]["discovery_active"]
+    assert ports[0]["discovery_note"] == "acquire the port to run discovery"
+    client.post(f"/api/servers/{sid}/ports/acquire", json={"ports": [0, 1]})  # runs a sync
+    ports = client.get(f"/api/servers/{sid}/ports").json()
+    assert all(p["discovery_active"] for p in ports)
+    lldp, cdp = ports[0]["neighbors"]
+    assert (lldp["protocol"], lldp["system_name"], lldp["port_id"]) == ("LLDP", "Lab A", "Port 1")
+    assert lldp["port_description"] == "Port 1 (east)"
+    assert cdp["protocol"] == "CDP" and cdp["platform"] == "TRex"
+    # switching off stops it and forgets the neighbors
+    client.put(f"/api/servers/{sid}/ports/1/settings", json={"discovery": False})
+    ports = client.get(f"/api/servers/{sid}/ports").json()
+    assert ports[0]["neighbors"] == [] and not ports[1]["discovery"]

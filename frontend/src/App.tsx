@@ -6,6 +6,7 @@ import type { ErrorCode, PortInfo, ProfileRequest, ServerState, TrexEvent } from
 import { ErrorBanner } from "./components/ErrorBanner";
 import { EventLog, inView } from "./components/EventLog";
 import { PortGroupsEditor } from "./components/PortGroupsEditor";
+import { portNames } from "./lib/portGroups";
 import { PortsPanel } from "./components/PortsPanel";
 import { ServerDatabase } from "./components/ServerDatabase";
 import {
@@ -321,17 +322,27 @@ export default function App() {
                 <PortsPanel
                   ports={ports}
                   groups={s.effective_port_groups}
+                  names={portNames(s)}
                   selected={sel}
                   onSelect={(next) => setSelection((m) => ({ ...m, [s.id]: next }))}
                   busy={busy}
                   onAcquire={(p, force) => run(ids, () => srv.acquire(p, force))}
                   onRelease={(p) => run(ids, () => srv.release(p))}
                   onServiceMode={(p, on) => run(ids, () => srv.serviceMode(p, on))}
+                  onRename={(p, name) =>
+                    run(ids, () => api.setPortSettings(s.id, p, { name }).then(refreshServers))
+                  }
+                  onDiscovery={(p, on) =>
+                    run(ids, () =>
+                      api.setPortSettings(s.id, p, { discovery: on }).then(refreshServers),
+                    )
+                  }
                 />
                 {/* groups need the port list (#21); it arrives right after connecting */}
                 {ports.length > 0 && (
                   <PortGroupsEditor
                     ports={ports}
+                    names={portNames(s)}
                     groups={s.effective_port_groups}
                     isDefault={s.port_groups === null}
                     busy={busy}
@@ -344,6 +355,7 @@ export default function App() {
                       key={g.name}
                       group={g}
                       ports={ports}
+                      names={portNames(s)}
                       busy={busy}
                       onAcquire={(p) => run(ids, () => srv.acquire(p, false))}
                       onLoadProfile={(req: ProfileRequest) => run(ids, () => srv.loadProfile(req))}

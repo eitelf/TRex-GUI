@@ -106,6 +106,21 @@ def check_port_groups(groups: list[PortGroup], port_count: int | None) -> None:
             used[port] = g.name
 
 
+class PortSettings(BaseModel):
+    """Per-port settings of a server (#25, #26), stored with its entry."""
+
+    name: str | None = Field(None, max_length=64, description="manual port name")
+    discovery: bool = Field(False, description="LLDP/CDP discovery and advertisement")
+
+    @field_validator("name")
+    @classmethod
+    def _blank_is_none(cls, v: str | None) -> str | None:
+        return (v.strip() or None) if v is not None else None
+
+    def is_default(self) -> bool:
+        return self.name is None and not self.discovery
+
+
 class ServerEntryIn(BaseModel):
     """What the user defines for a server."""
 
@@ -141,6 +156,14 @@ class ServerEntry(ServerEntryIn):
     last_connected_at: float | None = None
     # user-defined port groups (#21); None = TRex's default pairs
     port_groups: list[PortGroup] | None = None
+    # per-port name and LLDP/CDP switch (#25, #26); ports with defaults are left out
+    port_settings: dict[int, PortSettings] = Field(default_factory=dict)
+
+    def port_names(self) -> dict[int, str]:
+        return {p: s.name for p, s in self.port_settings.items() if s.name}
+
+    def discovery_ports(self) -> list[int]:
+        return sorted(p for p, s in self.port_settings.items() if s.discovery)
 
 
 class ServerStore:
@@ -235,6 +258,31 @@ class ServerStore:
             if entry is None:
                 raise ServerNotFoundError(f"no saved server with id {server_id!r}")
             entry = entry.model_copy(update={"port_groups": groups})
+            self._entries[server_id] = entry
+            self._save()
+            return entry
+
+    def set_port_settings(
+        self, server_id: str, port: int, changes: dict[str, object], port_count: int | None
+    ) -> ServerEntry:
+        """Change one port's settings (only the given fields)."""
+        if port < 0 or (port_count is not None and port >= port_count):
+            raise PortGroupError(
+                f"port {port} does not exist"
+                + (f" (the server has ports 0..{port_count - 1})" if port_count else "")
+            )
+        with self._lock:
+            entry = self._entries.get(server_id)
+            if entry is None:
+                raise ServerNotFoundError(f"no saved server with id {server_id!r}")
+            current = entry.port_settings.get(port, PortSettings())
+            updated = PortSettings.model_validate({**current.model_dump(), **changes})
+            settings = dict(entry.port_settings)
+            if updated.is_default():
+                settings.pop(port, None)
+            else:
+                settings[port] = updated
+            entry = entry.model_copy(update={"port_settings": settings})
             self._entries[server_id] = entry
             self._save()
             return entry

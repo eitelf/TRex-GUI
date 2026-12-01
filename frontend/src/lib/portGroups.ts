@@ -1,6 +1,6 @@
 // Port groups (#21, #23): src[i] is paired with dst[i] (by order). Sources send the profile's
 // forward direction; destinations receive, and send the reverse direction when bidirectional.
-import type { PortGroup } from "../api/types";
+import type { PortGroup, ServerState } from "../api/types";
 
 export type Role = "source" | "destination";
 
@@ -75,10 +75,25 @@ export function groupProblems(groups: PortGroup[], portIds: number[]): string[] 
       if (!portIds.includes(p)) out.push(`"${label}": port ${p} does not exist.`);
       else if (seen.has(p)) out.push(`"${label}": port ${p} is used twice in the group.`);
       else if (used.has(p) && used.get(p) !== label)
-        out.push(`Port ${p} is in "${used.get(p)}" and "${label}"; a port can be in one group only.`);
+        out.push(
+          `Port ${p} is in "${used.get(p)}" and "${label}"; a port can be in one group only.`,
+        );
       seen.add(p);
       used.set(p, label);
     }
   }
   return [...new Set(out)];
+}
+
+/** Manual port names of a server (#25). */
+export function portNames(s: Pick<ServerState, "port_settings">): Record<number, string> {
+  const out: Record<number, string> = {};
+  for (const [k, v] of Object.entries(s.port_settings ?? {})) if (v.name) out[Number(k)] = v.name;
+  return out;
+}
+
+/** "Port 0 (to DUT eth1)" or "Port 0" */
+export function portLabel(id: number, names?: Record<number, string>): string {
+  const n = names?.[id];
+  return n ? `Port ${id} (${n})` : `Port ${id}`;
 }

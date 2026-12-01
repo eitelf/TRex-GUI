@@ -5,6 +5,7 @@ import type {
   PgidStats,
   PortGroup,
   PortInfo,
+  PortSettings,
   ProfileCatalog,
   ProfileRequest,
   ServerEntryIn,
@@ -102,6 +103,13 @@ export const api = {
   /** groups = null resets to TRex's default pairs (#21) */
   setPortGroups: (id: string, groups: PortGroup[] | null) =>
     request<ServerState>("PUT", `/servers/${encodeURIComponent(id)}/port-groups`, { groups }),
+  /** Name a port or switch LLDP/CDP on it (#25, #26); only the given fields change. */
+  setPortSettings: (id: string, port: number, changes: Partial<PortSettings>) =>
+    request<ServerState>(
+      "PUT",
+      `/servers/${encodeURIComponent(id)}/ports/${port}/settings`,
+      changes,
+    ),
   server: serverApi,
 
   profiles: () => request<ProfileCatalog>("GET", "/profiles"),

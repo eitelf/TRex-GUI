@@ -67,6 +67,7 @@ export function serverState(over: Partial<ServerState> = {}): ServerState {
     connected: false,
     info: null,
     port_groups: null,
+    port_settings: {},
     effective_port_groups: [],
     ...over,
   });
@@ -86,6 +87,10 @@ export function port(id: number, over: Partial<PortInfo> = {}): PortInfo {
     src_mac: null,
     src_ipv4: null,
     stream_count: 0,
+    discovery: false,
+    discovery_active: false,
+    discovery_note: null,
+    neighbors: [],
     ...over,
   };
 }
@@ -164,6 +169,20 @@ export function installFakeBridge(
       state.servers = state.servers.map((x) => (x.id === id ? { ...x, port_groups: groups } : x));
       return { json: withEffectiveGroups(find(id)!) };
     },
+    "PUT /ports/:port/settings": (body, id) => {
+      const { port: pid, ...changes } = body as { port: number; name?: string | null };
+      state.servers = state.servers.map((x) => {
+        if (x.id !== id) return x;
+        const cur = x.port_settings[pid] ?? { name: null, discovery: false };
+        const next = { ...cur, ...changes };
+        if (typeof next.name === "string") next.name = next.name.trim() || null;
+        const settings = { ...x.port_settings };
+        if (next.name === null && !next.discovery) delete settings[pid];
+        else settings[pid] = next;
+        return { ...x, port_settings: settings };
+      });
+      return { json: withEffectiveGroups(find(id)!) };
+    },
     "GET /ports": (_b, id) => ({ json: (id && state.portsBy[id]) ?? state.ports }),
     "GET /events": () => ({ json: state.events }),
     "GET /profiles": () => ({ json: state.catalog }),
@@ -184,8 +203,11 @@ export function installFakeBridge(
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     calls.push({ method, path, server, body });
     const key = `${method} ${path}`;
-    const h = handlers.get(key) ?? defaults[key];
-    const r = (h ? h(body, server) : undefined) ?? {}; // a handler may throw = network error
+    // per-port routes (#25): the handler gets the port number in the body as "port"
+    const pm = path.match(/^\/ports\/(\d+)\/settings$/);
+    const route = pm ? `${method} /ports/:port/settings` : key;
+    const h = handlers.get(key) ?? handlers.get(route) ?? defaults[route];
+    const r = (h ? h(pm ? { ...(body as object), port: Number(pm[1]) } : body, server) : undefined) ?? {}; // a handler may throw = network error
     const status = r.status ?? (r.json === undefined ? 204 : 200);
     return new Response(status === 204 ? null : JSON.stringify(r.json), {
       status,

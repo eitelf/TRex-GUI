@@ -483,3 +483,37 @@ Status values: `Accepted` · `Proposed` (awaiting user confirmation) · `Superse
   defaults to **4 ports** (`TREX_DEMO_PORTS`, 2 or 4) so this can be tried locally.
 - **Rejected:** explicit pair objects in the API (the order-based lists were chosen); one
   wide counter table with column groups (still too much per row).
+
+## D-023 — Port names, LLDP/CDP discovery per port, direct group rename (#25, #26, #27)
+- **Date:** 2026-12-01 · **Status:** Accepted (user request; per-port switch chosen by user)
+- **#25:** the ports table has separate **Group** and **Role** columns. Ports can be **named**.
+  Names are stored per server in `port_settings` (`{port: {name, discovery}}`, with
+  defaults left out) and shown in the ports table, port groups, traffic cards and in our
+  LLDP port description. API: `PUT /api/servers/{id}/ports/{port}/settings` (only the
+  fields given change).
+- **#26, LLDP/CDP:** a **per-port switch**, saved with the server, off by default. Only via
+  `@client_api` methods (D-001):
+  - `set_service_mode(filtered=True, mask=NO_TCP_UDP)`: only non-TCP/UDP frames reach
+    TRex's CPU, so test traffic keeps running. Verified on v3.08: traffic runs while
+    discovery is on.
+  - One `start_capture(rx_ports, mode="cyclic", bpf_filter="ether proto 0x88cc or ether dst
+    01:00:0c:cc:cc:cc")`, read with `fetch_capture_packets`.
+  - Our advertisements go out every 30 s via `push_packets` with
+    `PacketBuffer(port_src=False, port_dst=False)`. Raw bytes would get the port's
+    destination MAC and break the LLDP/CDP multicast address (found on v3.08).
+  - Frames are built and parsed by our own small codec (`trex_gui/discovery.py`). TRex's
+    scapy fork can't build its LLDP layer (`do_build` signature clash).
+  - We advertise: chassis = port MAC, port id "Port N", port description = the manual name,
+    system name = the server's name in the GUI. CDP platform "TRex".
+  - Neighbors expire after their TTL.
+  - A bridge tick (every 2 s, also with no browser open) keeps each server's ports in line
+    with the switches. It checks the real port and capture state, so a reset (which removes
+    captures and service mode) or a release heals by itself. Switching off stops the capture
+    first; TRex won't leave service mode while a capture uses the port. Ports this GUI
+    doesn't own show "acquire the port to run discovery". Side effect, documented: the
+    discovery frames count in the port counters.
+- **#27:** groups can be **renamed directly** in the group list (same validation as the
+  editor).
+- **Rejected:** discovery on all owned ports automatically (test counters would always
+  include the frames; user chose the per-port switch); scapy's LLDP/CDP layers (broken
+  build in the fork); full service mode (slows the data plane).

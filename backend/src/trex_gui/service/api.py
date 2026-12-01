@@ -28,6 +28,7 @@ from pydantic import BaseModel, Field
 from .. import __version__
 from ..adapter import TrexAdapter, TrexGuiError
 from ..adapter.models import (
+    DiscoveryIdentity,
     Event,
     EventSeverity,
     PgidStats,
@@ -38,7 +39,13 @@ from ..adapter.models import (
     StatsSnapshot,
 )
 from ..profiles import ProfileCatalog, ProfileLibrary
-from ..servers import PortGroup, ServerEntry, ServerEntryIn, ServerStore, default_port_groups
+from ..servers import (
+    PortGroup,
+    ServerEntry,
+    ServerEntryIn,
+    ServerStore,
+    default_port_groups,
+)
 from .session import SessionManager
 
 log = logging.getLogger("trex_gui.bridge")
@@ -73,6 +80,8 @@ class BridgeSettings:
     servers_file: Path | None = None
     # entries created on first start when the database is empty (e.g. demo mode)
     seed_servers: list[ServerEntryIn] = field(default_factory=list)
+    # LLDP/CDP (#26): how often the bridge runs discovery on servers that use it
+    discovery_interval: float = 2.0
 
 
 # --- request / response bodies --------------------------------------------------------
@@ -114,6 +123,13 @@ class PortGroupsBody(BaseModel):
     """``null`` resets the server to TRex's default pairs (0<->1, 2<->3, ...)."""
 
     groups: list[PortGroup] | None
+
+
+class PortSettingsBody(BaseModel):
+    """Only the fields given are changed; ``name: null`` or "" clears the name."""
+
+    name: str | None = Field(None, max_length=64)
+    discovery: bool | None = None
 
 
 class ErrorBody(BaseModel):
@@ -224,9 +240,57 @@ def create_app(
             if isinstance(r, Exception) and not isinstance(r, TrexGuiError):
                 log.error("polling server %s failed: %r", sid, r)
 
+    # --- LLDP/CDP (#26): runs whether or not a browser is open, so advertisements keep
+    # flowing and neighbors don't expire. Servers without discovery ports cost nothing.
+    discovery_used: set[str] = set()
+    discovery_errors: dict[str, str] = {}
+
+    def identity_of(e: ServerEntry) -> DiscoveryIdentity:
+        return DiscoveryIdentity(
+            system_name=e.name,
+            system_description=f"TRex traffic generator {e.host} (TRex GUI {__version__})",
+            port_names=e.port_names(),
+        )
+
+    async def discovery_server(server_id: str) -> None:
+        if not sessions.is_connected(server_id):
+            return
+        e = store.get(server_id)
+        wanted = e.discovery_ports()
+        if not wanted and server_id not in discovery_used:
+            return
+        s = sessions.get(server_id)
+        try:
+            await s.call(s.adapter.sync_discovery, wanted, identity_of(e))
+        except TrexGuiError as err:
+            if discovery_errors.get(server_id) != err.message:  # report each problem once
+                discovery_errors[server_id] = err.message
+                msg = f"LLDP/CDP discovery: {err.message}"
+                await hub.record([_error_event("bridge", msg, server=server_id)])
+            return
+        discovery_errors.pop(server_id, None)
+        if wanted:
+            discovery_used.add(server_id)
+        else:
+            discovery_used.discard(server_id)
+
+    async def discovery_once() -> None:
+        ids = list(sessions.connected())
+        results = await asyncio.gather(*(discovery_server(i) for i in ids), return_exceptions=True)
+        for sid, r in zip(ids, results, strict=True):
+            if isinstance(r, Exception):
+                log.error("LLDP/CDP discovery on server %s failed: %r", sid, r)
+
     async def poller() -> None:
+        next_discovery = 0.0
         while True:
             await asyncio.sleep(settings.stats_interval)
+            if time.monotonic() >= next_discovery:
+                next_discovery = time.monotonic() + settings.discovery_interval
+                try:
+                    await discovery_once()
+                except Exception:
+                    log.exception("discovery tick failed")
             if hub.clients:
                 try:
                     await poll_once()
@@ -257,6 +321,7 @@ def create_app(
     app.state.hub = hub
     app.state.settings = settings
     app.state.poll_once = poll_once
+    app.state.discovery_once = discovery_once
 
     def _token_ok(supplied: str | None) -> bool:
         return settings.token is None or (
@@ -349,6 +414,22 @@ def create_app(
         await push_servers()
         return server_state(entry, sessions.connected())
 
+    @app.put(
+        "/api/servers/{sid}/ports/{port}/settings", response_model=ServerState, responses=errors
+    )
+    async def set_port_settings(sid: str, port: int, body: PortSettingsBody) -> ServerState:
+        """Name a port (#25) or switch LLDP/CDP discovery on or off for it (#26). Stored with
+        the server entry; discovery starts on the next tick once this GUI owns the port."""
+        live = sessions.connected()
+        count = live[sid].server.port_count if sid in live and live[sid].server else None
+        changes = body.model_dump(include=body.model_fields_set)
+        if changes.get("discovery") is None:
+            changes.pop("discovery", None)
+        entry = store.set_port_settings(sid, port, changes, count)
+        await discovery_server(sid)
+        await push_servers()
+        return server_state(entry, sessions.connected())
+
     async def call(sid: str, fn_name: str, *args: Any, **kwargs: Any) -> Any:
         store.get(sid)
         s = sessions.get(sid)
@@ -362,6 +443,7 @@ def create_app(
     @app.post("/api/servers/{sid}/ports/acquire", status_code=204, responses=errors)
     async def acquire(sid: str, body: AcquireBody) -> None:
         await call(sid, "acquire", body.ports, force=body.force)
+        await discovery_server(sid)
 
     @app.post("/api/servers/{sid}/ports/release", status_code=204, responses=errors)
     async def release(sid: str, body: PortsBody) -> None:

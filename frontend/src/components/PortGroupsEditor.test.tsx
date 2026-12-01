@@ -84,11 +84,14 @@ describe("port groups (#21, #23)", () => {
     const cells = within(card.getByTestId("group-Ports 0↔1"))
       .getAllByRole("cell")
       .map((c) => c.textContent);
-    expect(cells).toEqual(["Ports 0↔1", "0", "1", "0 → 1", "Both directions"]);
+    expect(cells.slice(0, 5)).toEqual(["Ports 0↔1", "0", "1", "0 → 1", "Both directions"]);
     expect(screen.getByRole("region", { name: "Traffic Ports 0↔1" })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Traffic Ports 2↔3" })).toBeInTheDocument();
-    expect(screen.getByTestId("role-0")).toHaveTextContent("Ports 0↔1 · source → 1");
-    expect(screen.getByTestId("role-3")).toHaveTextContent("Ports 2↔3 · destination ← 2");
+    // group and role are separate columns (#25)
+    expect(screen.getByTestId("group-of-0")).toHaveTextContent("Ports 0↔1");
+    expect(screen.getByTestId("role-0")).toHaveTextContent("Source → 1");
+    expect(screen.getByTestId("group-of-3")).toHaveTextContent("Ports 2↔3");
+    expect(screen.getByTestId("role-3")).toHaveTextContent("Destination ← 2");
   });
 
   it("maps several ports into one group (pairs by order) and saves it per server", async () => {
@@ -97,7 +100,9 @@ describe("port groups (#21, #23)", () => {
     fireEvent.click(card.getByRole("button", { name: "Remove group Ports 2↔3" }));
     // ports 2 and 3 are free again: add them as a second pair of group 1, reversed
     fireEvent.click(card.getByRole("button", { name: "Add pair to group 1" }));
-    fireEvent.change(card.getByLabelText("Source port of group 1 pair 2"), { target: { value: "3" } });
+    fireEvent.change(card.getByLabelText("Source port of group 1 pair 2"), {
+      target: { value: "3" },
+    });
     fireEvent.change(card.getByLabelText("Destination port of group 1 pair 2"), {
       target: { value: "2" },
     });
@@ -113,7 +118,8 @@ describe("port groups (#21, #23)", () => {
     expect(within(traffic).getByTestId("group-summary-All")).toHaveTextContent(
       "Source 0, 3 → destination 1, 2 (pairs 0 → 1, 3 → 2) · one direction",
     );
-    expect(screen.getByTestId("role-3")).toHaveTextContent("All · source → 2");
+    expect(screen.getByTestId("group-of-3")).toHaveTextContent("All");
+    expect(screen.getByTestId("role-3")).toHaveTextContent("Source → 2");
     fireEvent.click(card.getByRole("button", { name: "Reset to TRex pairs" }));
     await waitFor(() =>
       expect(bridge.callsTo("PUT", "/port-groups")[1]?.body).toEqual({ groups: null }),
@@ -157,6 +163,22 @@ describe("port groups (#21, #23)", () => {
         directions: { 0: 0, 2: 0, 1: 1, 3: 1 },
       }),
     );
+  });
+
+  it("renames a group directly in the list (#27)", async () => {
+    const { bridge, card } = await renderFour();
+    fireEvent.click(card.getByRole("button", { name: "Rename group Ports 2\u21943" }));
+    const input = card.getByLabelText("New name for group Ports 2\u21943");
+    fireEvent.change(input, { target: { value: "ports 0↔1" } }); // clashes (case-insensitive)
+    expect(card.getByRole("list", { name: "Problems" })).toHaveTextContent("Duplicate group name");
+    fireEvent.change(input, { target: { value: "Uplink" } });
+    fireEvent.click(card.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(bridge.callsTo("PUT", "/port-groups")[0]?.body).toEqual({
+        groups: [g("Ports 0\u21941", [0], [1]), g("Uplink", [2], [3])],
+      }),
+    );
+    expect(await screen.findByRole("region", { name: "Traffic Uplink" })).toBeInTheDocument();
   });
 
   it("shows the bridge's rejection", async () => {

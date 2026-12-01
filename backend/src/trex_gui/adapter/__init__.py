@@ -22,11 +22,13 @@ from .errors import (
 from .fake import FakeTrexAdapter
 from .models import (
     ConnectionConfig,
+    DiscoveryIdentity,
     Event,
     EventSeverity,
     FlowStats,
     GlobalStats,
     LatencyStats,
+    NeighborInfo,
     PgidStats,
     PortInfo,
     PortState,
@@ -38,6 +40,8 @@ from .models import (
 )
 
 __all__ = [
+    "DiscoveryIdentity",
+    "NeighborInfo",
     "ApiTimeoutError",
     "ApiVersionMismatchError",
     "ClientNotFoundError",

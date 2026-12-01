@@ -305,6 +305,61 @@ test("Stop works on traffic started elsewhere, on every page (#16)", async ({ pa
   await disconnectServer(page, MAIN);
 });
 
+/** Set a port's LLDP/CDP switch (#26). It shows the bridge's stored state, so it flips once
+ *  the change is saved; set it rather than toggle, as an earlier run may have left it on. */
+async function setDiscovery(page: Page, port: number, on: boolean) {
+  const sw = page.getByLabel(`LLDP/CDP discovery on port ${port}`);
+  await expect(sw).toBeEnabled();
+  if ((await sw.isChecked()) !== on) await sw.click();
+  await expect(sw).toBeChecked({ checked: on });
+}
+
+test("port names, LLDP/CDP neighbors and group rename (#25 #26 #27)", async ({ page }) => {
+  await openFresh(page);
+  await connectServer(page, MAIN, { host: HOST! });
+  await openPage(page, "Traffic Profile");
+  await page.getByRole("button", { name: "Force acquire…" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Force acquire" }).click();
+  await expect(youTags(page)).toHaveCount(2);
+
+  // #25: name a port; group and role are separate columns
+  await page.getByRole("button", { name: "Rename port 1" }).click();
+  await page.getByLabel("Name of port 1").fill("east");
+  await page.getByLabel("Name of port 1").press("Enter");
+  await expect(page.getByTestId("port-name-1")).toHaveText("east");
+  await expect(page.getByTestId("group-of-1")).toHaveText(/^Ports 0↔1$/);
+  await expect(page.getByTestId("role-1")).toHaveText("Destination ← 0");
+
+  // #26: discovery on both looped ports -> each sees the other via LLDP and CDP
+  for (const p of [0, 1]) await setDiscovery(page, p, true);
+  await expect(page.getByTestId("neighbor-0")).toContainText(`${MAIN} · Port 1`, { timeout: 30_000 });
+  await expect(page.getByTestId("neighbor-0")).toContainText("LLDP");
+  await expect(page.getByTestId("neighbor-0")).toContainText("CDP");
+  await expect(page.getByTestId("neighbor-1")).toContainText(`${MAIN} · Port 0`);
+  const nbrs = page.getByRole("table", { name: "LLDP/CDP neighbors" });
+  await expect(nbrs.getByTestId("nbr-0-LLDP")).toContainText("Port 1 (east)"); // our port name
+  await shot(page, "lldp-cdp-neighbors");
+
+  // #27: rename a group directly
+  const groups = page.getByRole("region", { name: "Port groups", exact: true });
+  await groups.getByRole("button", { name: "Rename group Ports 0↔1" }).click();
+  await groups.getByLabel("New name for group Ports 0↔1").fill("Lab pair");
+  await groups.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Traffic Lab pair", exact: true })).toBeVisible();
+
+  // clean up: discovery off, names and groups back to defaults, release
+  for (const p of [0, 1]) await setDiscovery(page, p, false);
+  await expect(page.getByRole("table", { name: "LLDP/CDP neighbors" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Rename port 1" }).click();
+  await page.getByLabel("Name of port 1").fill("");
+  await page.getByLabel("Name of port 1").press("Enter");
+  await expect(page.getByTestId("port-name-1")).toHaveText("—");
+  await groups.getByRole("button", { name: "Reset to TRex pairs" }).click();
+  await page.getByLabel("Select all ports").check();
+  await page.getByRole("button", { name: "Release" }).click();
+  await disconnectServer(page, MAIN);
+});
+
 test("pages fit a phone-width screen (#17)", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   for (const hash of ["#/server", "#/traffic", "#/telemetry", "#/logs"]) {
@@ -437,7 +492,8 @@ test("port groups: two groups at once, then one group of two pairs, on a 4-port 
   const b = page.getByRole("region", { name: "Traffic Uplink", exact: true });
   await expect(b).toBeVisible();
   await expect(b.getByTestId("group-summary-Uplink")).toContainText("Source 3 → destination 2");
-  await expect(page.getByTestId("role-3")).toHaveText("Uplink · source → 2");
+  await expect(page.getByTestId("group-of-3")).toHaveText("Uplink");
+  await expect(page.getByTestId("role-3")).toHaveText("Source → 2");
 
   // force-acquire all four ports (a previous run may have left an owner)
   await page.getByRole("button", { name: "Force acquire…" }).click();

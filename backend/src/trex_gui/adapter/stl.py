@@ -6,13 +6,16 @@ objects returned by the ``get_port()`` client API (DECISIONS.md D-001).
 
 from __future__ import annotations
 
+import contextlib
 import functools
+import logging
 import os
 import socket
 import time
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, TypeVar
 
+from .. import discovery as lldp
 from .base import TrexAdapter
 from .errors import (
     ApiTimeoutError,
@@ -28,11 +31,13 @@ from .errors import (
 )
 from .models import (
     ConnectionConfig,
+    DiscoveryIdentity,
     Event,
     EventSeverity,
     FlowStats,
     GlobalStats,
     LatencyStats,
+    NeighborInfo,
     PgidStats,
     PortInfo,
     PortState,
@@ -45,6 +50,7 @@ from .models import (
 from .trex_loader import TrexClientNotFoundError, load_stl_api
 
 T = TypeVar("T")
+log = logging.getLogger("trex_gui.adapter.stl")
 
 # trex.common.trex_port.Port state constants (STATE_IDLE .. STATE_PCAP_TX)
 _PORT_STATES = {
@@ -294,7 +300,9 @@ class STLAdapter(TrexAdapter):
     def __init__(self, client_path: str | os.PathLike[str] | None = None) -> None:
         self._client_path = client_path
         self._client: Any = None
+        self._api: Any = None
         self._config: ConnectionConfig | None = None
+        self._disc = _DiscoveryState()
 
     # --- helpers ----------------------------------------------------------------------
     def _c(self) -> Any:
@@ -335,7 +343,8 @@ class STLAdapter(TrexAdapter):
             elif type(err) in (TrexGuiError, InvalidStateError):
                 err = ConnectionFailedError(f"cannot connect to {where}: {err.message}")
             raise err from exc
-        self._client, self._config = client, config
+        self._client, self._config, self._api = client, config, api
+        self._disc = _DiscoveryState()
         return self.get_server_info()
 
     @_translated
@@ -344,9 +353,11 @@ class STLAdapter(TrexAdapter):
             return
         try:
             if self._client.is_connected():
+                self._discovery_off(list(self._disc.active))
                 self._client.disconnect(stop_traffic=stop_traffic, release_ports=release_ports)
         finally:
             self._client = None
+            self._disc = _DiscoveryState()
 
     def is_connected(self) -> bool:
         return self._client is not None and bool(self._client.is_connected())
@@ -385,7 +396,7 @@ class STLAdapter(TrexAdapter):
                     state=getattr(port, "state", None),
                     service_mode=bool(port.is_service_mode_on()),
                     stream_count=len(streams or {}),
-                )
+                ).model_copy(update=self._disc.port_fields(pid))
             )
         return result
 
@@ -402,6 +413,7 @@ class STLAdapter(TrexAdapter):
 
     @_translated
     def release(self, ports: Sequence[int]) -> None:
+        self._discovery_off([p for p in ports if p in self._disc.active])
         self._c().release(ports=list(ports))
 
     @_translated
@@ -530,3 +542,144 @@ class STLAdapter(TrexAdapter):
         if not ids:
             return PgidStats(timestamp=time.time())
         return map_pgid_stats(c.get_pgid_stats(ids[:1024]))
+
+    # --- LLDP/CDP discovery (#26) -----------------------------------------------------------
+    @_translated
+    def sync_discovery(self, ports: Sequence[int], identity: DiscoveryIdentity) -> None:
+        """Filtered service mode (only non-TCP/UDP frames reach the CPU, test traffic keeps
+        running), one capture with an LLDP/CDP filter on all discovery ports, and our own
+        advertisements via push_packets. Checks the real port/capture state every time, so a
+        reset or release by anyone heals on the next call."""
+        c = self._c()
+        d = self._disc
+        now = time.time()
+        all_ports = self._all_ports()
+        wanted = {p for p in ports if p in all_ports}
+        d.wanted, d.identity = wanted, identity
+        for pid in all_ports:
+            if pid not in wanted:
+                if pid in d.active or pid in d.note:
+                    self._discovery_off([pid])
+                continue
+            port = c.get_port(pid)
+            if not port.is_acquired():
+                d.note[pid] = "acquire the port to run discovery"
+                d.active.discard(pid)
+                d.by_us.discard(pid)
+                d.table.clear(pid)
+                continue
+            if not (port.is_service_mode_on() or port.is_service_filtered_mode_on()):
+                c.set_service_mode(ports=[pid], enabled=False, filtered=True, mask=_NO_TCP_UDP_MASK)
+                d.by_us.add(pid)
+            d.active.add(pid)
+            d.note.pop(pid, None)
+        self._discovery_capture(now)
+        self._discovery_advertise(now)
+        d.table.expire(now)
+
+    def _discovery_capture(self, now: float) -> None:
+        c, d = self._c(), self._disc
+        running = d.capture_id is not None and d.capture_id in (c.get_capture_status() or {})
+        if running and d.capture_ports == d.active:
+            out: list[dict[str, Any]] = []
+            c.fetch_capture_packets(d.capture_id, out, pkt_count=1000)
+            for pkt in out:
+                n = lldp.parse_frame(bytes(pkt.get("binary", b"")))
+                if n is not None and pkt.get("port") in d.active:
+                    d.table.update(int(pkt["port"]), n, now)
+            return
+        if running:
+            with contextlib.suppress(Exception):
+                c.stop_capture(d.capture_id)
+        d.capture_id, d.capture_ports = None, set()
+        if d.active:
+            cap = c.start_capture(
+                rx_ports=sorted(d.active), limit=1000, mode="cyclic", bpf_filter=lldp.BPF_FILTER
+            )
+            d.capture_id, d.capture_ports = cap["id"], set(d.active)
+            d.advertised.clear()  # new capture: advertise now, so peers answer into it
+
+    def _discovery_advertise(self, now: float) -> None:
+        c, d = self._c(), self._disc
+        due = [p for p in sorted(d.active) if now - d.advertised.get(p, 0) >= d.interval]
+        if not due:
+            return
+        infos = dict(zip(due, c.get_port_info(ports=due), strict=True))
+        version = "TRex"
+        with contextlib.suppress(Exception):
+            version = f"TRex {c.get_server_version().get('version', '')}".strip()
+        for pid in due:
+            mac = _opt_str(infos[pid].get("src_mac"))
+            if not mac:
+                d.note[pid] = "the port has no MAC address; not advertising"
+                continue
+            frames = lldp.advertisement(
+                mac,
+                pid,
+                d.identity.port_names.get(pid),
+                d.identity.system_name,
+                d.identity.system_description,
+                version,
+            )
+            # PacketBuffer without port MACs: keep the LLDP/CDP multicast destination
+            c.push_packets(
+                [self._api.PacketBuffer(f, port_src=False, port_dst=False) for f in frames],
+                ports=[pid],
+            )
+            d.advertised[pid] = now
+
+    def _discovery_off(self, ports: Sequence[int]) -> None:
+        """Stop discovery on ports: stop the capture first (TRex keeps a port in service mode
+        while a capture uses it), then back out of the filtered mode we set."""
+        d = self._disc
+        c = self._client
+        for pid in ports:
+            d.active.discard(pid)
+            d.advertised.pop(pid, None)
+            d.note.pop(pid, None)
+            d.table.clear(pid)
+        if d.capture_id is not None and d.capture_ports != d.active:
+            if c is not None:
+                try:
+                    c.stop_capture(d.capture_id)
+                except Exception as e:  # already gone (reset/release by someone else)
+                    log.debug("stopping the discovery capture: %r", e)
+            d.capture_id, d.capture_ports = None, set()
+        for pid in ports:
+            if pid in d.by_us and c is not None:
+                try:
+                    port = c.get_port(pid)
+                    if port.is_acquired() and port.is_service_filtered_mode_on():
+                        c.set_service_mode(ports=[pid], enabled=False, filtered=False)
+                except Exception as e:
+                    log.warning("port %s: leaving the discovery service mode failed: %r", pid, e)
+            d.by_us.discard(pid)
+
+
+_NO_TCP_UDP_MASK = 1  # trex.common.trex_client.NO_TCP_UDP_MASK
+
+
+class _DiscoveryState:
+    """Per-connection LLDP/CDP state of the STL adapter."""
+
+    def __init__(self) -> None:
+        self.wanted: set[int] = set()
+        self.active: set[int] = set()
+        self.by_us: set[int] = set()  # ports put into filtered service mode by discovery
+        self.note: dict[int, str] = {}
+        self.advertised: dict[int, float] = {}
+        self.capture_id: int | None = None
+        self.capture_ports: set[int] = set()
+        self.identity = DiscoveryIdentity()
+        self.table = lldp.NeighborTable()
+        self.interval = lldp.ADVERTISE_INTERVAL
+
+    def port_fields(self, pid: int) -> dict[str, Any]:
+        return {
+            "discovery": pid in self.wanted,
+            "discovery_active": pid in self.active,
+            "discovery_note": self.note.get(pid),
+            "neighbors": [
+                NeighborInfo(**vars(n), last_seen=seen) for n, seen in self.table.get(pid)
+            ],
+        }

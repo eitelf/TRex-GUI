@@ -19,6 +19,8 @@ PAIRS = {
     "ServerState": "ServerState",
     "ServerInfo": "ServerInfo",
     "PortGroup": "PortGroup",
+    "PortSettings": "PortSettings",
+    "NeighborInfo": "NeighborInfo",
     "PortInfo": "PortInfo",
     "ProfileRequest": "ProfileRequest",
     "StartRequest": "StartRequest",

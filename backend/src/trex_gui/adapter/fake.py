@@ -13,7 +13,9 @@ import re
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from typing import Any
 
+from .. import discovery
 from .base import TrexAdapter
 from .errors import (
     ConnectionFailedError,
@@ -25,11 +27,13 @@ from .errors import (
 )
 from .models import (
     ConnectionConfig,
+    DiscoveryIdentity,
     Event,
     EventSeverity,
     FlowStats,
     GlobalStats,
     LatencyStats,
+    NeighborInfo,
     PgidStats,
     PortInfo,
     PortState,
@@ -98,6 +102,9 @@ class FakeTrexAdapter(TrexAdapter):
         self._version = version
         self._config: ConnectionConfig | None = None
         self._ports: dict[int, _Port] = {}
+        self._disc_wanted: set[int] = set()
+        self._disc_identity = DiscoveryIdentity()
+        self._disc_since: dict[int, float] = {}
         self._events: list[Event] = []
         self._last_tick = clock()
 
@@ -204,6 +211,7 @@ class FakeTrexAdapter(TrexAdapter):
                 src_mac=f"02:00:00:00:00:{p.port_id:02x}",
                 src_ipv4=f"10.0.{p.port_id}.1",
                 stream_count=p.stream_count,
+                **self._discovery_fields(p.port_id),
             )
             for p in self._ports.values()
         ]
@@ -422,3 +430,48 @@ class FakeTrexAdapter(TrexAdapter):
         p.owner, p.stream_count = owner, max(1, p.stream_count)
         p.mult, p.tx_pps = mult, parse_mult(mult, p.speed_gbps) * p.stream_count
         p.state, p.stop_at = PortState.TRANSMITTING, None
+
+    # --- LLDP/CDP (#26): ports 2n <-> 2n+1 are looped, so a port sees its peer ------------
+    def sync_discovery(self, ports: Sequence[int], identity: DiscoveryIdentity) -> None:
+        self._require_connected()
+        self._disc_wanted = {p for p in ports if p in self._ports}
+        self._disc_identity = identity
+        for pid in list(self._disc_since):
+            if not self._disc_active(pid):
+                del self._disc_since[pid]
+        for pid in self._disc_wanted:
+            if self._disc_active(pid):
+                self._disc_since.setdefault(pid, time.time())
+
+    def _disc_active(self, pid: int) -> bool:
+        p = self._ports.get(pid)
+        return p is not None and pid in self._disc_wanted and p.owner == self._user()
+
+    def _discovery_fields(self, pid: int) -> dict[str, Any]:
+        active = self._disc_active(pid)
+        note = None
+        if pid in self._disc_wanted and not active:
+            note = "acquire the port to run discovery"
+        neighbors: list[NeighborInfo] = []
+        peer = pid ^ 1
+        if active and self._disc_active(peer):
+            i = self._disc_identity
+            frames = discovery.advertisement(
+                f"02:00:00:00:00:{peer:02x}",
+                peer,
+                i.port_names.get(peer),
+                i.system_name,
+                i.system_description,
+                "TRex v3.08",
+            )
+            seen = max(self._disc_since.get(pid, 0), self._disc_since.get(peer, 0))
+            for f in frames:
+                n = discovery.parse_frame(f)
+                if n is not None:
+                    neighbors.append(NeighborInfo(**vars(n), last_seen=seen))
+        return {
+            "discovery": pid in self._disc_wanted,
+            "discovery_active": active,
+            "discovery_note": note,
+            "neighbors": neighbors,
+        }

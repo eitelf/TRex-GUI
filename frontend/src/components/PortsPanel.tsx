@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import type { PortGroup, PortInfo } from "../api/types";
+import type { NeighborInfo, PortGroup, PortInfo } from "../api/types";
 import { formatSpeed } from "../lib/format";
 import { roleOf } from "../lib/portGroups";
 import { allowed, reason } from "../lib/portRules";
@@ -8,14 +8,20 @@ import { ConfirmDialog } from "./ConfirmDialog";
 
 interface Props {
   ports: PortInfo[];
-  /** port groups in effect, for the Group column (#23) */
+  /** port groups in effect, for the Group and Role columns (#23, #25) */
   groups?: PortGroup[];
+  /** manual port names (#25) */
+  names?: Record<number, string>;
   selected: Set<number>;
   onSelect: (ids: Set<number>) => void;
   busy: boolean;
   onAcquire: (ids: number[], force: boolean) => void;
   onRelease: (ids: number[]) => void;
   onServiceMode: (ids: number[], enabled: boolean) => void;
+  /** name a port; null clears the name (#25) */
+  onRename?: (port: number, name: string | null) => Promise<boolean>;
+  /** LLDP/CDP switch per port (#26) */
+  onDiscovery?: (port: number, enabled: boolean) => void;
 }
 
 const STATE_LABEL: Record<PortInfo["state"], string> = {
@@ -26,22 +32,80 @@ const STATE_LABEL: Record<PortInfo["state"], string> = {
   unknown: "Unknown",
 };
 
-/** "Ports 0↔1 · source → 1"; "—" when the port is in no group (#23). */
-function roleText(groups: PortGroup[] | undefined, port: number): string {
-  const r = groups ? roleOf(groups, port) : null;
-  if (!r) return "—";
-  return r.role === "source"
-    ? `${r.group.name} · source → ${r.partner}`
-    : `${r.group.name} · destination ← ${r.partner}`;
+/** "sw-core-1 · Gi1/0/12" */
+export function neighborText(n: NeighborInfo): string {
+  const who = n.system_name ?? n.chassis_id ?? "unknown device";
+  const where = n.port_id ?? n.port_description;
+  return where ? `${who} · ${where}` : who;
+}
+
+function NameCell({
+  port,
+  name,
+  busy,
+  onRename,
+}: {
+  port: number;
+  name: string | undefined;
+  busy: boolean;
+  onRename?: Props["onRename"];
+}) {
+  const [draft, setDraft] = useState<string | null>(null); // null = not editing
+  if (!onRename) return <>{name ?? "—"}</>;
+  if (draft === null)
+    return (
+      <span className="name-cell">
+        <span data-testid={`port-name-${port}`}>{name ?? <span className="muted">—</span>}</span>
+        <button
+          type="button"
+          className="link-button"
+          aria-label={`Rename port ${port}`}
+          disabled={busy}
+          onClick={() => setDraft(name ?? "")}
+        >
+          Rename
+        </button>
+      </span>
+    );
+  const save = async () => {
+    if (await onRename(port, draft.trim() || null)) setDraft(null);
+  };
+  return (
+    <form
+      className="name-cell"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save();
+      }}
+    >
+      <input
+        aria-label={`Name of port ${port}`}
+        value={draft}
+        maxLength={64}
+        autoFocus
+        placeholder="e.g. to DUT eth1"
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={(e) => e.key === "Escape" && setDraft(null)}
+      />
+      <button type="submit" disabled={busy}>
+        Save
+      </button>
+      <button type="button" onClick={() => setDraft(null)}>
+        Cancel
+      </button>
+    </form>
+  );
 }
 
 export function PortsPanel(props: Props) {
   const { ports, selected, onSelect, busy } = props;
+  const names = props.names ?? {};
   const [confirmForce, setConfirmForce] = useState(false);
   const sel = ports.filter((p) => selected.has(p.port_id));
   const ids = sel.map((p) => p.port_id);
   const allChecked = ports.length > 0 && sel.length === ports.length;
   const foreign = sel.filter((p) => p.owner && !p.acquired);
+  const withDiscovery = ports.filter((p) => p.discovery);
 
   const toggle = (id: number) => {
     const next = new Set(selected);
@@ -95,7 +159,10 @@ export function PortsPanel(props: Props) {
                 />
               </th>
               <th>Port</th>
-              <th>Group / role</th>
+              <th>Name</th>
+              <th>Group</th>
+              <th>Role</th>
+              <th>Neighbor (LLDP/CDP)</th>
               <th>Driver</th>
               <th>Speed</th>
               <th>Link</th>
@@ -106,48 +173,95 @@ export function PortsPanel(props: Props) {
             </tr>
           </thead>
           <tbody>
-            {ports.map((p) => (
-              <tr key={p.port_id} className={selected.has(p.port_id) ? "selected" : undefined}>
-                <td>
-                  <input
-                    type="checkbox"
-                    aria-label={`Select port ${p.port_id}`}
-                    checked={selected.has(p.port_id)}
-                    onChange={() => toggle(p.port_id)}
-                  />
-                </td>
-                <td>{p.port_id}</td>
-                <td data-testid={`role-${p.port_id}`}>{roleText(props.groups, p.port_id)}</td>
-                <td>{p.driver ?? "—"}</td>
-                <td>{formatSpeed(p.speed_gbps)}</td>
-                <td>
-                  <span className={`dot ${p.link_up ? "ok" : p.link_up === false ? "bad" : ""}`} />
-                  {p.link_up === null ? "N/A" : p.link_up ? "Up" : "Down"}
-                </td>
-                <td>
-                  {p.owner ?? "—"}
-                  {p.acquired && <span className="tag">you</span>}
-                </td>
-                <td>
-                  <span className={`state state-${p.state}`} data-testid={`state-${p.port_id}`}>
-                    {STATE_LABEL[p.state]}
-                  </span>
-                </td>
-                <td>{p.service_mode ? "On" : "Off"}</td>
-                <td data-testid={`streams-${p.port_id}`}>
-                  {!p.acquired && p.stream_count === 0 && p.state !== "idle" ? (
-                    <span title="Owned by another session: TRex only shares stream details with the port owner">
-                      ?
+            {ports.map((p) => {
+              const r = props.groups ? roleOf(props.groups, p.port_id) : null;
+              return (
+                <tr key={p.port_id} className={selected.has(p.port_id) ? "selected" : undefined}>
+                  <td>
+                    <input
+                      type="checkbox"
+                      aria-label={`Select port ${p.port_id}`}
+                      checked={selected.has(p.port_id)}
+                      onChange={() => toggle(p.port_id)}
+                    />
+                  </td>
+                  <td>{p.port_id}</td>
+                  <td>
+                    <NameCell
+                      port={p.port_id}
+                      name={names[p.port_id]}
+                      busy={busy}
+                      onRename={props.onRename}
+                    />
+                  </td>
+                  <td data-testid={`group-of-${p.port_id}`}>{r ? r.group.name : "—"}</td>
+                  <td data-testid={`role-${p.port_id}`}>
+                    {!r
+                      ? "—"
+                      : r.role === "source"
+                        ? `Source → ${r.partner}`
+                        : `Destination ← ${r.partner}`}
+                  </td>
+                  <td data-testid={`neighbor-${p.port_id}`}>
+                    <label className="check discovery-switch" title={p.discovery_note ?? undefined}>
+                      <input
+                        type="checkbox"
+                        aria-label={`LLDP/CDP discovery on port ${p.port_id}`}
+                        checked={p.discovery}
+                        disabled={busy || !props.onDiscovery}
+                        onChange={(e) => props.onDiscovery?.(p.port_id, e.target.checked)}
+                      />
+                      {!p.discovery ? (
+                        <span className="muted">Off</span>
+                      ) : p.discovery_note ? (
+                        <span className="warn-text">{p.discovery_note}</span>
+                      ) : p.neighbors.length === 0 ? (
+                        <span className="muted">Listening…</span>
+                      ) : (
+                        <span>
+                          {neighborText(p.neighbors[0])}{" "}
+                          {[...new Set(p.neighbors.map((n) => n.protocol))].map((proto) => (
+                            <span key={proto} className="tag">
+                              {proto}
+                            </span>
+                          ))}
+                        </span>
+                      )}
+                    </label>
+                  </td>
+                  <td>{p.driver ?? "—"}</td>
+                  <td>{formatSpeed(p.speed_gbps)}</td>
+                  <td>
+                    <span
+                      className={`dot ${p.link_up ? "ok" : p.link_up === false ? "bad" : ""}`}
+                    />
+                    {p.link_up === null ? "N/A" : p.link_up ? "Up" : "Down"}
+                  </td>
+                  <td>
+                    {p.owner ?? "—"}
+                    {p.acquired && <span className="tag">you</span>}
+                  </td>
+                  <td>
+                    <span className={`state state-${p.state}`} data-testid={`state-${p.port_id}`}>
+                      {STATE_LABEL[p.state]}
                     </span>
-                  ) : (
-                    p.stream_count
-                  )}
-                </td>
-              </tr>
-            ))}
+                  </td>
+                  <td>{p.service_mode ? "On" : "Off"}</td>
+                  <td data-testid={`streams-${p.port_id}`}>
+                    {!p.acquired && p.stream_count === 0 && p.state !== "idle" ? (
+                      <span title="Owned by another session: TRex only shares stream details with the port owner">
+                        ?
+                      </span>
+                    ) : (
+                      p.stream_count
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
             {ports.length === 0 && (
               <tr>
-                <td colSpan={10} className="muted">
+                <td colSpan={13} className="muted">
                   No ports reported by the server.
                 </td>
               </tr>
@@ -155,6 +269,72 @@ export function PortsPanel(props: Props) {
           </tbody>
         </table>
       </div>
+
+      {withDiscovery.length > 0 && (
+        <div className="neighbors">
+          <h3 className="card-title">Neighbors (LLDP/CDP)</h3>
+          <p className="card-note">
+            Ports with discovery on listen for LLDP and CDP and advertise themselves (port number
+            and name, this server's name) every 30 s. TRex needs to own the port, which runs in its
+            filtered service mode; test traffic keeps running, and the discovery frames show up in
+            the port counters.
+          </p>
+          <div className="table-wrap">
+            <table aria-label="LLDP/CDP neighbors">
+              <thead>
+                <tr>
+                  <th>Port</th>
+                  <th>Protocol</th>
+                  <th>System</th>
+                  <th>Neighbor port</th>
+                  <th>Port description</th>
+                  <th>Management address</th>
+                  <th>Capabilities</th>
+                  <th>Platform / software</th>
+                  <th>Last seen</th>
+                </tr>
+              </thead>
+              <tbody>
+                {withDiscovery.flatMap((p) =>
+                  p.neighbors.length === 0
+                    ? [
+                        <tr key={p.port_id}>
+                          <td>{p.port_id}</td>
+                          <td colSpan={8} className="muted">
+                            {p.discovery_note ?? "No neighbor seen yet."}
+                          </td>
+                        </tr>,
+                      ]
+                    : p.neighbors.map((n) => (
+                        <tr
+                          key={`${p.port_id}-${n.protocol}-${n.chassis_id}`}
+                          data-testid={`nbr-${p.port_id}-${n.protocol}`}
+                        >
+                          <td>{p.port_id}</td>
+                          <td>{n.protocol}</td>
+                          <td>
+                            {n.system_name ?? "—"}
+                            {n.chassis_id && n.chassis_id !== n.system_name && (
+                              <div className="muted small">{n.chassis_id}</div>
+                            )}
+                          </td>
+                          <td>{n.port_id ?? "—"}</td>
+                          <td>{n.port_description ?? "—"}</td>
+                          <td>{n.management_address ?? "—"}</td>
+                          <td>{n.capabilities.join(", ") || "—"}</td>
+                          <td>
+                            {[n.platform, n.system_description].filter(Boolean).join(" · ") || "—"}
+                          </td>
+                          <td>{new Date(n.last_seen * 1000).toLocaleTimeString()}</td>
+                        </tr>
+                      )),
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       {confirmForce && (
         <ConfirmDialog
           title="Force acquire ports?"
@@ -166,8 +346,8 @@ export function PortsPanel(props: Props) {
           }}
         >
           <p>
-            This takes ports {ids.join(", ")} away from their current owner and may stop
-            traffic someone else is running.
+            This takes ports {ids.join(", ")} away from their current owner and may stop traffic
+            someone else is running.
           </p>
           {foreign.length > 0 && (
             <ul>

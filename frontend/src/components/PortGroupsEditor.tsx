@@ -5,13 +5,15 @@ import { useState } from "react";
 
 import type { PortGroup, PortInfo } from "../api/types";
 import { explainError, type Explained } from "../lib/errors";
-import { groupProblems, pairs, pairsText, ungroupedPorts } from "../lib/portGroups";
+import { groupProblems, pairs, pairsText, portLabel, ungroupedPorts } from "../lib/portGroups";
 import { ErrorBanner } from "./ErrorBanner";
 
 export { groupProblems, ungroupedPorts };
 
 interface Props {
   ports: PortInfo[];
+  /** manual port names (#25) */
+  names?: Record<number, string>;
   /** groups in effect (stored, or TRex's default pairs) */
   groups: PortGroup[];
   /** true while no custom groups are stored (TRex's default pairs are used) */
@@ -20,24 +22,29 @@ interface Props {
   onSave: (groups: PortGroup[] | null) => Promise<unknown>;
 }
 
-export function PortGroupsEditor({ ports, groups, isDefault, busy, onSave }: Props) {
+export function PortGroupsEditor({ ports, names, groups, isDefault, busy, onSave }: Props) {
   const [draft, setDraft] = useState<PortGroup[] | null>(null); // null = not editing
+  // direct rename of one group in the list (#27): index + new name
+  const [rename, setRename] = useState<{ i: number; name: string } | null>(null);
   const [error, setError] = useState<Explained | null>(null);
   const portIds = ports.map((p) => p.port_id);
   const editing = draft !== null;
   const rows = draft ?? groups;
   const problems = editing ? groupProblems(rows, portIds) : [];
   const free = ungroupedPorts(portIds, rows);
+  const renamed =
+    rename === null
+      ? null
+      : groups.map((g, j) => (j === rename.i ? { ...g, name: rename.name } : g));
+  const renameProblems = renamed ? groupProblems(renamed, portIds) : [];
+  const label = (ids: number[]) =>
+    ids.map((id) => (names?.[id] ? `${id} (${names[id]})` : `${id}`)).join(", ");
 
-  const setGroup = (i: number, g: PortGroup) =>
-    setDraft(rows.map((x, j) => (j === i ? g : x)));
+  const setGroup = (i: number, g: PortGroup) => setDraft(rows.map((x, j) => (j === i ? g : x)));
 
   function addGroup() {
     const [s, d] = free;
-    setDraft([
-      ...rows,
-      { name: `Ports ${s}→${d}`, src: [s], dst: [d], bidirectional: true },
-    ]);
+    setDraft([...rows, { name: `Ports ${s}→${d}`, src: [s], dst: [d], bidirectional: true }]);
   }
 
   async function save(groupsToSave: PortGroup[] | null) {
@@ -45,6 +52,7 @@ export function PortGroupsEditor({ ports, groups, isDefault, busy, onSave }: Pro
     try {
       await onSave(groupsToSave?.map((g) => ({ ...g, name: g.name.trim() })) ?? null);
       setDraft(null);
+      setRename(null);
     } catch (e) {
       setError(explainError(e));
     }
@@ -54,7 +62,7 @@ export function PortGroupsEditor({ ports, groups, isDefault, busy, onSave }: Pro
     <select aria-label={label} value={value} onChange={(e) => onChange(Number(e.target.value))}>
       {portIds.map((p) => (
         <option key={p} value={p}>
-          Port {p}
+          {portLabel(p, names)}
         </option>
       ))}
     </select>
@@ -66,10 +74,9 @@ export function PortGroupsEditor({ ports, groups, isDefault, busy, onSave }: Pro
         <div>
           <h2>Port groups</h2>
           <p className="card-note">
-            TRex tests run on port pairs: the source port sends, the destination port receives
-            (and sends back with "both directions"). A group holds one or more pairs and runs
-            one profile.{" "}
-            {isDefault && !editing && "Using TRex's default pairs."}
+            TRex tests run on port pairs: the source port sends, the destination port receives (and
+            sends back with "both directions"). A group holds one or more pairs and runs one
+            profile. {isDefault && !editing && "Using TRex's default pairs."}
           </p>
         </div>
         <div className="row">
@@ -120,18 +127,59 @@ export function PortGroupsEditor({ ports, groups, isDefault, busy, onSave }: Pro
                 <th>Destination ports</th>
                 <th>Pairs (source → destination)</th>
                 <th>Direction</th>
+                <th>
+                  <span className="sr-only">Rename</span>
+                </th>
               </tr>
             </thead>
             <tbody>
-              {rows.map((g) => (
+              {rows.map((g, i) => (
                 <tr key={g.name} data-testid={`group-${g.name}`}>
                   <td>
-                    <strong>{g.name}</strong>
+                    {rename?.i === i ? (
+                      <form
+                        className="name-cell"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          if (renamed && renameProblems.length === 0) void save(renamed);
+                        }}
+                      >
+                        <input
+                          aria-label={`New name for group ${g.name}`}
+                          value={rename.name}
+                          maxLength={64}
+                          autoFocus
+                          onChange={(e) => setRename({ i, name: e.target.value })}
+                          onKeyDown={(e) => e.key === "Escape" && setRename(null)}
+                        />
+                        <button type="submit" disabled={busy || renameProblems.length > 0}>
+                          Save
+                        </button>
+                        <button type="button" onClick={() => setRename(null)}>
+                          Cancel
+                        </button>
+                      </form>
+                    ) : (
+                      <strong>{g.name}</strong>
+                    )}
                   </td>
-                  <td>{g.src.join(", ")}</td>
-                  <td>{g.dst.join(", ")}</td>
+                  <td>{label(g.src)}</td>
+                  <td>{label(g.dst)}</td>
                   <td>{pairsText(g)}</td>
                   <td>{g.bidirectional ? "Both directions" : "Source → destination"}</td>
+                  <td>
+                    {rename?.i !== i && (
+                      <button
+                        type="button"
+                        className="link-button"
+                        aria-label={`Rename group ${g.name}`}
+                        disabled={busy}
+                        onClick={() => setRename({ i, name: g.name })}
+                      >
+                        Rename
+                      </button>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -161,7 +209,9 @@ export function PortGroupsEditor({ ports, groups, isDefault, busy, onSave }: Pro
                   <select
                     aria-label={`Direction of group ${n}`}
                     value={g.bidirectional ? "both" : "one"}
-                    onChange={(e) => setGroup(i, { ...g, bidirectional: e.target.value === "both" })}
+                    onChange={(e) =>
+                      setGroup(i, { ...g, bidirectional: e.target.value === "both" })
+                    }
                   >
                     <option value="both">Both directions</option>
                     <option value="one">Source → destination only</option>
@@ -242,13 +292,13 @@ export function PortGroupsEditor({ ports, groups, isDefault, busy, onSave }: Pro
 
       {free.length > 0 && rows.length > 0 && (
         <p className="muted small">
-          Not in any group: port{free.length > 1 ? "s" : ""} {free.join(", ")} (cannot send on
-          their own).
+          Not in any group: port{free.length > 1 ? "s" : ""} {free.join(", ")} (cannot send on their
+          own).
         </p>
       )}
-      {problems.length > 0 && (
+      {[...problems, ...renameProblems].length > 0 && (
         <ul className="error-text small" aria-label="Problems">
-          {problems.map((p) => (
+          {[...problems, ...renameProblems].map((p) => (
             <li key={p}>{p}</li>
           ))}
         </ul>
