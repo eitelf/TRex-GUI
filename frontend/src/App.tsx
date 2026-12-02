@@ -9,6 +9,8 @@ import { AstfTrafficPanel } from "./components/AstfTrafficPanel";
 import { PortGroupsEditor } from "./components/PortGroupsEditor";
 import { portNames } from "./lib/portGroups";
 import { PortsPanel } from "./components/PortsPanel";
+import { RecordControl } from "./components/RecordControl";
+import { ReportsPage } from "./components/ReportsPage";
 import { ServerDatabase } from "./components/ServerDatabase";
 import {
   planStop,
@@ -45,10 +47,13 @@ function ServerSection({
   server,
   multi,
   children,
+  onChanged,
 }: {
   server: ServerState;
   multi: boolean;
   children: ReactNode;
+  /** given: show the Record test control (#31) */
+  onChanged?: () => void;
 }) {
   return (
     <section className={`server-section${multi ? " multi" : ""}`} aria-label={`Server ${server.name}`}>
@@ -59,6 +64,7 @@ function ServerSection({
           <span data-testid={`mode-${server.name}`}>{modeName(server.info?.mode)}</span>
         </span>
       </h2>
+      {onChanged && <RecordControl server={server} onChanged={onChanged} />}
       {children}
     </section>
   );
@@ -327,7 +333,11 @@ export default function App() {
             <a href={hrefFor("traffic")}>Traffic Profile page</a>.
           </p>
         )}
-        {page !== "server" && page !== "logs" && shown.length === 0 && needsConnection}
+        {page !== "server" &&
+          page !== "logs" &&
+          page !== "reports" &&
+          shown.length === 0 &&
+          needsConnection}
         {page === "traffic" &&
           shown.map((s) => {
             const ports = portsOf(s.id);
@@ -337,7 +347,7 @@ export default function App() {
             const astf = s.info?.mode === "ASTF";
             const allIds = ports.map((p) => p.port_id);
             return (
-              <ServerSection key={s.id} server={s} multi={multi}>
+              <ServerSection key={s.id} server={s} multi={multi} onChanged={refreshServers}>
                 <PortsPanel
                   ports={ports}
                   groups={astf ? undefined : s.effective_port_groups}
@@ -416,7 +426,7 @@ export default function App() {
               const l = live.byServer[s.id] ?? EMPTY_SERVER_LIVE;
               return (
                 <Fragment key={s.id}>
-                  <ServerSection server={s} multi={multi}>
+                  <ServerSection server={s} multi={multi} onChanged={refreshServers}>
                     <TelemetryPanel
                       stats={l.stats}
                       history={l.history}
@@ -431,6 +441,9 @@ export default function App() {
               );
             })}
           </div>
+        )}
+        {page === "reports" && (
+          <ReportsPage refreshKey={servers.map((x) => x.recording?.id ?? "-").join(",")} />
         )}
         {page === "logs" && (
           <EventLog

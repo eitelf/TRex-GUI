@@ -22,7 +22,7 @@ describe("pages (#17)", () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it("has Server, Traffic, Telemetry and Logs; Server is the default", () => {
+  it("has Server, Traffic, Telemetry, Logs and Reports; Server is the default", () => {
     installFakeBridge();
     render(<App />);
     expect(within(nav()).getAllByRole("link").map((a) => a.textContent)).toEqual([
@@ -30,6 +30,7 @@ describe("pages (#17)", () => {
       "Traffic Profile",
       "Telemetry",
       "Logs",
+      "Reports", // test reports (#31)
     ]);
     expect(link("Server")).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("region", { name: "Server database" })).toBeInTheDocument();

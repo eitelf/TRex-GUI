@@ -76,7 +76,13 @@ async function disconnectServer(page: Page, name: string) {
 }
 
 /** Switch pages through the main navigation (#17). */
-const PAGE_IDS = { Server: "server", "Traffic Profile": "traffic", Telemetry: "telemetry", Logs: "logs" };
+const PAGE_IDS = {
+  Server: "server",
+  "Traffic Profile": "traffic",
+  Telemetry: "telemetry",
+  Logs: "logs",
+  Reports: "reports",
+};
 async function openPage(page: Page, name: keyof typeof PAGE_IDS) {
   await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: new RegExp(`^${name}(\\s|$)`) }).click(); // Logs may carry an error badge
   await expect(page).toHaveURL(new RegExp(`#/${PAGE_IDS[name]}$`));
@@ -682,4 +688,59 @@ test("TRex daemon: start STL, stop, start ASTF from the Server page (#30)", asyn
   await expect(page.getByRole("dialog", { name: `TRex log ${D}` })).toContainText("TRex");
   await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
   await stopIfRunning();
+});
+
+test("test report: record a run and download the PDF (#31)", async ({ page }) => {
+  await openFresh(page);
+  await connectServer(page, MAIN, { host: HOST! });
+  await openPage(page, "Traffic Profile");
+  await page.getByRole("button", { name: "Force acquire…" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Force acquire" }).click();
+  await expect(youTags(page)).toHaveCount(2);
+  await page.getByRole("button", { name: "Remove all streams" }).click();
+  await useGroup(page, { both: false });
+
+  const rec = page.getByRole("group", { name: `Recording ${MAIN}` });
+  await rec.getByRole("button", { name: /Record test/ }).click();
+  await rec.getByLabel("Test name").fill("E2E report run");
+  await rec.getByLabel("Note for the report").fill("pg_id flow + latency, no cable pulled");
+  await rec.getByRole("button", { name: "Start recording" }).click();
+  await expect(page.getByTestId(`recording-${MAIN}`)).toContainText("Recording · E2E report run");
+
+  await page.getByLabel(/Profile file/).fill(PGID_PROFILE);
+  await page.getByLabel(/Tunables/).fill("pps=500");
+  await page.getByRole("button", { name: "Load profile" }).click();
+  await expect(page.getByTestId("streams-0")).toHaveText("2");
+  await page.getByRole("button", { name: "Start", exact: true }).click();
+  await expect(state(page, 0)).toHaveText("Transmitting");
+  await page.waitForTimeout(6000); // a few samples
+  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  await expect(state(page, 0)).toHaveText("Streams loaded");
+
+  await rec.getByRole("button", { name: "Stop and create report" }).click();
+  const ready = page.getByTestId(`report-ready-${MAIN}`);
+  await expect(ready).toContainText("E2E report run (PDF)", { timeout: 60_000 });
+
+  await openPage(page, "Reports");
+  const row = page.getByTestId("report-E2E report run").first();
+  await expect(row).toContainText(MAIN);
+  await expect(row).toContainText("pg_id flow + latency");
+  // a clean loopback run: no loss, no outage, so no convergence time either
+  await expect(row.getByRole("cell").nth(4)).toHaveText("0");
+  await expect(row.getByRole("cell").nth(5)).toHaveText("0");
+  await expect(row.getByRole("cell").nth(6)).toHaveText("—");
+  const href = await row.getByRole("link", { name: "Download PDF E2E report run" }).getAttribute("href");
+  const pdf = await page.request.get(href!);
+  expect(pdf.status()).toBe(200);
+  expect(pdf.headers()["content-type"]).toBe("application/pdf");
+  expect((await pdf.body()).subarray(0, 5).toString()).toBe("%PDF-");
+  await shot(page, "reports");
+
+  await row.getByRole("button", { name: "Delete report E2E report run" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+  await openPage(page, "Traffic Profile");
+  await page.getByRole("button", { name: "Remove all streams" }).click();
+  await page.getByLabel("Select all ports").check();
+  await page.getByRole("button", { name: "Release" }).click();
+  await disconnectServer(page, MAIN);
 });

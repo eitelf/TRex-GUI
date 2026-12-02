@@ -231,6 +231,7 @@ def build_settings(args: argparse.Namespace) -> BridgeSettings:
         static_dir=args.static_dir or default_static_dir(),
         profile_sources=default_sources(args.client_path, args.profile_dir),
         servers_file=data_dir / ("servers-demo.json" if args.demo else "servers.json"),
+        reports_dir=data_dir / ("reports-demo" if args.demo else "reports"),  # (#31)
         seed_servers=seed,
     )
 

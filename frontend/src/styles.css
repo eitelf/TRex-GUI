@@ -1012,3 +1012,81 @@ a {
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+/* --- test recording and reports (#31) ------------------------------------------------- */
+.record-control {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: -4px 0 10px;
+}
+
+.record-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: flex-end;
+  width: 100%;
+}
+
+.record-form label {
+  display: grid;
+  gap: 2px;
+  font-size: 12px;
+}
+
+.record-form .grow {
+  flex: 1 1 260px;
+}
+
+.recording-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--bad);
+  color: var(--text);
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.rec-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--bad);
+}
+
+.recording-pill .rec-dot {
+  animation: rec-blink 1.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .recording-pill .rec-dot {
+    animation: none;
+  }
+}
+
+@keyframes rec-blink {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+a.button-link {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 12px;
+  border-radius: 6px;
+  text-decoration: none;
+  border: 1px solid var(--border);
+}
+
+a.button-link.primary {
+  background: var(--accent);
+  color: var(--accent-text);
+  border-color: var(--accent);
+}

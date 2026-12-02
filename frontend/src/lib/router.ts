@@ -8,6 +8,7 @@ export const PAGES = [
   { id: "traffic", label: "Traffic Profile" }, // URL stays #/traffic (#19)
   { id: "telemetry", label: "Telemetry" },
   { id: "logs", label: "Logs" },
+  { id: "reports", label: "Reports" }, // test reports (#31)
 ] as const;
 
 export type PageId = (typeof PAGES)[number]["id"];

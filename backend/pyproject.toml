@@ -16,6 +16,7 @@ dependencies = [
     "uvicorn>=0.30",
     "websockets>=12",
     "cryptography>=42",  # self-signed certificate for HTTPS (D-015)
+    "reportlab>=4.2",  # PDF test reports (#31, D-028)
 ]
 
 [project.scripts]

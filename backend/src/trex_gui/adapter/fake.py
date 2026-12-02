@@ -101,6 +101,8 @@ class FakeTrexAdapter(TrexAdapter):
         version: str = "v3.08 (fake)",
     ) -> None:
         self._clock = clock
+        # timestamps: wall time normally; the injected clock in tests (#31)
+        self._wall: Callable[[], float] = time.time if clock is time.monotonic else clock
         self._port_count = port_count
         self._foreign = dict(foreign_owners or {})
         self._reachable = reachable
@@ -112,6 +114,8 @@ class FakeTrexAdapter(TrexAdapter):
         self._disc_since: dict[int, float] = {}
         self._events: list[Event] = []
         self._last_tick = clock()
+        # simulated cable pulls (#31): port -> [start, end, down reported, up reported]
+        self._link_down: dict[int, list] = {}
 
     # --- helpers ----------------------------------------------------------------------
     def _require_connected(self) -> ConnectionConfig:
@@ -139,7 +143,7 @@ class FakeTrexAdapter(TrexAdapter):
         return result
 
     def _emit(self, message: str, severity: EventSeverity = EventSeverity.INFO) -> None:
-        self._events.append(Event(timestamp=time.time(), severity=severity, message=message))
+        self._events.append(Event(timestamp=self._wall(), severity=severity, message=message))
 
     def _advance(self) -> None:
         now = self._clock()
@@ -152,10 +156,20 @@ class FakeTrexAdapter(TrexAdapter):
             p.counters["opackets"] += sent
             peer = self._ports.get(p.port_id ^ 1)
             if peer is not None:
-                peer.counters["ipackets"] += sent
+                # frames sent while the link of either end is down are lost (#31)
+                down = self._down_time(p.port_id, self._last_tick, end)
+                down = max(down, self._down_time(peer.port_id, self._last_tick, end))
+                peer.counters["ipackets"] += sent * (1 - down / dt) if dt else 0
             if p.stop_at is not None and now >= p.stop_at:
                 p.state, p.tx_pps, p.stop_at = PortState.STREAMS, 0.0, None
                 self._emit(f"Port {p.port_id} job done")
+        for pid, w in self._link_down.items():
+            if not w[2] and now >= w[0]:
+                w[2] = True
+                self._emit(f"Link Down on port {pid}", EventSeverity.WARNING)
+            if not w[3] and now >= w[1]:
+                w[3] = True
+                self._emit(f"Link Up on port {pid}")
         self._last_tick = now
 
     # --- connection -------------------------------------------------------------------
@@ -217,7 +231,7 @@ class FakeTrexAdapter(TrexAdapter):
                 driver="net_fake",
                 description="Simulated port",
                 speed_gbps=p.speed_gbps,
-                link_up=True,
+                link_up=not self._is_down(p.port_id),
                 owner=p.owner,
                 acquired=p.owner == user,
                 state=p.state,
@@ -373,7 +387,7 @@ class FakeTrexAdapter(TrexAdapter):
         total = PortStats(**{k: sum(getattr(s, k) for s in per_port.values()) for k in numeric})
         any_tx = any(s.tx_pps for s in per_port.values())
         return StatsSnapshot(
-            timestamp=time.time(),
+            timestamp=self._wall(),
             global_=GlobalStats(
                 cpu_util=5.0 if any_tx else 0.0,
                 tx_pps=total.tx_pps,
@@ -444,6 +458,23 @@ class FakeTrexAdapter(TrexAdapter):
         p.owner, p.stream_count = owner, max(1, p.stream_count)
         p.mult, p.tx_pps = mult, parse_mult(mult, p.speed_gbps) * p.stream_count
         p.state, p.stop_at = PortState.TRANSMITTING, None
+
+    # --- simulated cable pull (#31) ------------------------------------------------------
+    def simulate_link_down(self, port: int, after: float, duration: float) -> None:
+        """Take a port's link down ``after`` seconds from now for ``duration`` seconds:
+        frames to and from it are lost and Link Down/Up events appear."""
+        start = self._clock() + after
+        self._link_down[port] = [start, start + duration, False, False]
+
+    def _down_time(self, port: int, a: float, b: float) -> float:
+        w = self._link_down.get(port)
+        if w is None or b <= a:
+            return 0.0
+        return max(0.0, min(b, w[1]) - max(a, w[0]))
+
+    def _is_down(self, port: int) -> bool:
+        w = self._link_down.get(port)
+        return w is not None and w[0] <= self._clock() < w[1]
 
     # --- LLDP/CDP (#26): ports 2n <-> 2n+1 are looped, so a port sees its peer ------------
     def sync_discovery(self, ports: Sequence[int], identity: DiscoveryIdentity) -> None:
@@ -549,6 +580,7 @@ class FakeAstfAdapter(FakeTrexAdapter):
         if self._astf_started is not None:
             raise InvalidStateError("traffic is already running")
         self._astf_mult, self._astf_started = request.mult, self._clock()
+        self._astf_flows += 1  # the first connection opens at once (deterministic tests)
         self._latency_pps = request.latency_pps
         cps = self.CPS_PER_MULT * request.mult
         for port in self._ports.values():

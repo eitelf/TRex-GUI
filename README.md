@@ -195,6 +195,27 @@ state (*Stopped*, *Running · STL*, *Running · ASTF*, *Daemon unreachable*) and
 So a server can be saved and managed while TRex is down. Set the daemon up on the TRex host
 as described in *TRex daemon on the TRex host* below (D-027).
 
+**Test reports (PDF):** to document a test, click **Record test…** on the Traffic Profile or
+Telemetry page, then give it a name and a note (e.g. "unplug port 1 after ~30 s"). Run the
+test, for example pull a cable while traffic runs, and click **Stop and create report**.
+The GUI server samples the server every second while recording, also with no browser open.
+It then renders a PDF that is kept on the **Reports** page for everyone (download, delete;
+API: `/api/reports`). The report contains:
+
+- the setup: server, TRex version and mode, ports with names, groups and roles, LLDP/CDP
+  neighbors;
+- the traffic actions with their parameters (profile and tunables, start/rate/stop);
+- per direction, packets sent, received and lost, and the **outages**: when they happened,
+  the lost packets and the **convergence time**. That time is loss-derived (RFC 6412:
+  lost packets ÷ send rate), so it has millisecond resolution although samples are taken
+  once a second;
+- per pg_id stream, the exact loss plus min/avg/max latency, jitter and sequence errors;
+- rate and latency charts with the outages marked, port counters and errors, link
+  changes, and the events.
+
+Losses are counted from the port groups (source -> destination). Streams with flow or
+latency statistics (pg_id) give the most precise results (D-028).
+
 **Stopping traffic:** the red **Stop traffic** button in the header is active on every page
 whenever any port on the TRex server is sending, whoever started it (this GUI, the TRex
 console, another GUI or a script). TRex only lets a port's owner stop it, so for traffic

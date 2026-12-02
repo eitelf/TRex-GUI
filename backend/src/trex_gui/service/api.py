@@ -12,6 +12,7 @@ import contextlib
 import hmac
 import ipaddress
 import logging
+import os
 import re
 import time
 from collections import deque
@@ -21,7 +22,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -48,6 +49,8 @@ from ..adapter.models import (
     StatsSnapshot,
 )
 from ..profiles import ProfileCatalog, ProfileLibrary
+from ..reports.model import RecordingStatus, ReportInfo, Sample, Setup
+from ..reports.store import ReportStore
 from ..servers import (
     PortGroup,
     ServerEntry,
@@ -65,6 +68,7 @@ HTTP_STATUS = {
     "server_mode": 409,
     "daemon_unreachable": 502,
     "daemon_error": 502,
+    "report_not_found": 404,
     "connection_failed": 502,
     "client_not_found": 503,
     "timeout": 504,
@@ -100,6 +104,8 @@ class BridgeSettings:
     # longest a start may take (incl. connecting right after)
     daemon_interval: float = 5.0
     daemon_start_timeout: float = 120.0
+    # test reports (#31): folder for recordings and PDFs; None = in memory only (tests)
+    reports_dir: Path | None = None
 
 
 # --- request / response bodies --------------------------------------------------------
@@ -137,6 +143,8 @@ class ServerState(ServerEntry):
     effective_port_groups: list[PortGroup] = Field(default_factory=list)
     # last known state of TRex on the host, from its daemon (#30); None = not managed
     daemon_status: DaemonStatus | None = None
+    # test recording in progress on this server (#31)
+    recording: RecordingStatus | None = None
 
 
 class DaemonStartBody(BaseModel):
@@ -146,6 +154,11 @@ class DaemonStartBody(BaseModel):
 
 class DaemonLog(BaseModel):
     log: str
+
+
+class RecordingBody(BaseModel):
+    title: str = Field("", max_length=120, description="what is tested, e.g. Pull cable A")
+    note: str = Field("", max_length=2000, description="free text for the report")
 
 
 class PortGroupsBody(BaseModel):
@@ -183,6 +196,7 @@ class Hub:
     """Fan-out of stats/ports/events/server list to connected WebSocket clients."""
 
     def __init__(self, history: int) -> None:
+        self.listeners: list[Callable[[list[Event]], None]] = []
         self.clients: set[WebSocket] = set()
         self.events: deque[Event] = deque(maxlen=history)
         self._seq = 0
@@ -196,6 +210,8 @@ class Hub:
             self._seq += 1
             ev.seq = self._seq
         self.events.extend(events)
+        for listener in self.listeners:
+            listener(events)
         data = [e.model_dump(mode="json") for e in events]
         await self.broadcast({"type": "events", "data": data})
 
@@ -231,6 +247,8 @@ def create_app(
             store.update(old.id, ServerEntryIn(**{**old.model_dump(), "daemon": seed.daemon}))
     sessions = SessionManager(adapter_factory, mode_factories)
     hub = Hub(settings.event_history)
+    reports = ReportStore(settings.reports_dir)
+    hub.listeners.append(reports.add_events)
 
     def server_state(e: ServerEntry, live: dict) -> ServerState:
         info = live[e.id].server if e.id in live else None
@@ -243,6 +261,7 @@ def create_app(
             info=info,
             effective_port_groups=effective,
             daemon_status=daemon_cache.get(e.id) if e.daemon else None,
+            recording=reports.active(e.id),
         )
 
     # --- TRex daemon (#30) -------------------------------------------------------------
@@ -306,9 +325,10 @@ def create_app(
             {"type": "ports", **tag, "data": [p.model_dump(mode="json") for p in ports]}
         )
         await hub.broadcast({"type": "pgids", **tag, "data": pgids.model_dump(mode="json")})
+        astf: AstfStats | None = None
         if s.adapter.mode == "ASTF":  # flow counters and latency (#8)
             try:
-                astf: AstfStats = await s.call(s.adapter.get_astf_stats)
+                astf = await s.call(s.adapter.get_astf_stats)
             except TrexGuiError as e:
                 await hub.record([_error_event("bridge", e.message, server=server_id)])
             else:
@@ -316,10 +336,26 @@ def create_app(
         for ev in events:
             ev.server = server_id
         await hub.record(events)
+        if reports.active(server_id):  # one sample per second for the test report (#31)
+            keep = reports.add_sample(
+                server_id,
+                Sample(
+                    t=stats.timestamp,  # when the counters were read
+                    stats=stats,
+                    ports=ports,
+                    pgids=pgids if (pgids.flow or pgids.latency) else None,
+                    astf=astf if s.adapter.mode == "ASTF" else None,
+                ),
+            )
+            if not keep:
+                await finish_recording(server_id, "the recording reached its maximum length")
 
     async def poll_once() -> None:
-        # servers are polled concurrently: each has its own worker thread (D-019)
+        # servers are polled concurrently: each has its own worker thread (D-019). Without a
+        # browser, only servers that are being recorded (#31).
         ids = list(sessions.connected())
+        if not hub.clients:
+            ids = [i for i in ids if reports.active(i)]
         results = await asyncio.gather(*(poll_server(i) for i in ids), return_exceptions=True)
         for sid, r in zip(ids, results, strict=True):
             if isinstance(r, Exception) and not isinstance(r, TrexGuiError):
@@ -383,7 +419,7 @@ def create_app(
                     await discovery_once()
                 except Exception:
                     log.exception("discovery tick failed")
-            if hub.clients:
+            if hub.clients or reports.recording_servers():
                 try:
                     await poll_once()
                 except Exception:  # never let the poller die
@@ -414,6 +450,7 @@ def create_app(
     app.state.settings = settings
     app.state.poll_once = poll_once
     app.state.discovery_once = discovery_once
+    app.state.reports = reports
 
     def _token_ok(supplied: str | None) -> bool:
         return settings.token is None or (
@@ -493,8 +530,108 @@ def create_app(
     @app.post("/api/servers/{sid}/disconnect", status_code=204, responses=errors)
     async def disconnect(sid: str) -> None:
         store.get(sid)
+        if reports.active(sid):
+            await finish_recording(sid, "the server was disconnected")
         await sessions.disconnect(sid)
         await push_servers()
+
+    # --- test recordings and reports (#31) -----------------------------------------------
+    def act(sid: str, text: str, **details: Any) -> None:
+        reports.add_action(sid, text, **details)
+
+    async def finish_recording(sid: str, why: str | None = None) -> ReportInfo:
+        info = await asyncio.to_thread(reports.stop, sid)
+        msg = f"Test report ready: {info.title}" + (f" ({why})" if why else "")
+        await hub.record(
+            [
+                Event(
+                    timestamp=time.time(),
+                    severity=EventSeverity.INFO,
+                    source="bridge",
+                    message=msg,
+                    server=sid,
+                )
+            ]
+        )
+        await push_servers()
+        return info
+
+    @app.post(
+        "/api/servers/{sid}/recording",
+        response_model=RecordingStatus,
+        status_code=201,
+        responses=errors,
+    )
+    async def recording_start(sid: str, body: RecordingBody) -> RecordingStatus:
+        """Start recording a test on a connected server: setup now, then every second the
+        counters plus events and traffic actions, until stop."""
+        e = store.get(sid)
+        s = sessions.get(sid)  # must be connected
+        ports: list[PortInfo] = await s.call(s.adapter.get_ports)
+        state = server_state(e, sessions.connected())
+        setup = Setup(
+            server_name=e.name,
+            host=e.host,
+            sync_port=e.sync_port,
+            username=e.username,
+            info=s.server,
+            ports=ports,
+            port_groups=state.effective_port_groups,
+            port_names=e.port_names(),
+        )
+        st = reports.start(sid, setup, body.title, body.note)
+        await hub.record(
+            [
+                Event(
+                    timestamp=time.time(),
+                    severity=EventSeverity.INFO,
+                    source="bridge",
+                    message=f"Recording started: {st.title}",
+                    server=sid,
+                )
+            ]
+        )
+        await push_servers()
+        return st
+
+    @app.get("/api/servers/{sid}/recording", response_model=RecordingStatus, responses=errors)
+    async def recording_status(sid: str) -> RecordingStatus:
+        store.get(sid)
+        st = reports.active(sid)
+        if st is None:
+            raise InvalidStateError("no recording is running on this server")
+        return st
+
+    @app.post("/api/servers/{sid}/recording/stop", response_model=ReportInfo, responses=errors)
+    async def recording_stop(sid: str) -> ReportInfo:
+        """Stop the recording; the report (PDF) is rendered and kept."""
+        store.get(sid)
+        return await finish_recording(sid)
+
+    @app.get("/api/reports", response_model=list[ReportInfo])
+    async def list_reports() -> list[ReportInfo]:
+        return await asyncio.to_thread(reports.list)
+
+    @app.get("/api/reports/{rid}", response_model=ReportInfo, responses=errors)
+    async def report_info(rid: str) -> ReportInfo:
+        return await asyncio.to_thread(reports.info, rid)
+
+    @app.get(
+        "/api/reports/{rid}/pdf", responses={**errors, 200: {"content": {"application/pdf": {}}}}
+    )
+    async def report_pdf(rid: str) -> Response:
+        info = await asyncio.to_thread(reports.info, rid)
+        data = await asyncio.to_thread(reports.pdf, rid)
+        name = re.sub(r"[^A-Za-z0-9._-]+", "_", f"{info.title}_{info.id}").strip("_")
+        return Response(
+            content=data,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="{name}.pdf"'},
+        )
+
+    @app.delete("/api/reports/{rid}", status_code=204, responses=errors)
+    async def report_delete(rid: str) -> None:
+        await asyncio.to_thread(reports.delete, rid)
 
     # --- TRex daemon (#30): start/stop TRex in STL or ASTF mode ---------------------------
     @app.get("/api/servers/{sid}/daemon", response_model=DaemonStatus, responses=errors)
@@ -547,6 +684,8 @@ def create_app(
         are released); other users' sessions end with TRex."""
         e = store.get(sid)
         d = daemon_of(e)
+        if reports.active(sid):
+            await finish_recording(sid, "TRex was stopped")
         if sessions.is_connected(sid):
             with contextlib.suppress(TrexGuiError):
                 await sessions.disconnect(sid)
@@ -630,24 +769,51 @@ def create_app(
     @app.post("/api/servers/{sid}/traffic/profile", status_code=204, responses=errors)
     async def load_profile(sid: str, body: ProfileRequest) -> None:
         await call(sid, "load_profile", body)
+        act(
+            sid,
+            f"Loaded profile {os.path.basename(body.path)}",
+            path=body.path,
+            ports=body.ports,
+            tunables=body.tunables,
+            directions=body.directions,
+        )
 
     @app.post("/api/servers/{sid}/traffic/remove-streams", status_code=204, responses=errors)
     async def remove_streams(sid: str, body: PortsBody) -> None:
         await call(sid, "remove_all_streams", body.ports)
+        act(sid, "Removed all streams / cleared the profile", ports=body.ports)
 
     @app.post("/api/servers/{sid}/traffic/start", status_code=204, responses=errors)
     async def start(sid: str, body: StartRequest) -> None:
         await call(sid, "start", body)
+        act(
+            sid,
+            "Started traffic",
+            ports=body.ports,
+            mult=body.mult,
+            duration=body.duration if body.duration > 0 else None,
+            force=body.force or None,
+        )
 
     @app.post("/api/servers/{sid}/traffic/stop", status_code=204, responses=errors)
     async def stop(sid: str, body: StopBody) -> None:
         """Stop traffic; ``force`` also stops ports owned by others (takeover, #16)."""
         await call(sid, "stop", body.ports, force=body.force)
+        act(sid, "Stopped traffic", ports=body.ports, takeover=body.force or None)
 
     @app.post("/api/servers/{sid}/astf/start", status_code=204, responses=errors)
     async def astf_start(sid: str, body: AstfStartRequest) -> None:
         """Start the loaded ASTF profile on all ports (#8)."""
         await call(sid, "start_astf", body)
+        act(
+            sid,
+            "Started ASTF traffic",
+            mult=body.mult,
+            duration=body.duration if body.duration > 0 else None,
+            latency_pps=body.latency_pps or None,
+            nc=body.nc or None,
+            ipv6=body.ipv6 or None,
+        )
 
     @app.get("/api/servers/{sid}/astf/stats", response_model=AstfStats, responses=errors)
     async def astf_stats(sid: str) -> AstfStats:
@@ -657,14 +823,17 @@ def create_app(
     @app.post("/api/servers/{sid}/traffic/pause", status_code=204, responses=errors)
     async def pause(sid: str, body: PortsBody) -> None:
         await call(sid, "pause", body.ports)
+        act(sid, "Paused traffic", ports=body.ports)
 
     @app.post("/api/servers/{sid}/traffic/resume", status_code=204, responses=errors)
     async def resume(sid: str, body: PortsBody) -> None:
         await call(sid, "resume", body.ports)
+        act(sid, "Resumed traffic", ports=body.ports)
 
     @app.post("/api/servers/{sid}/traffic/update", status_code=204, responses=errors)
     async def update(sid: str, body: UpdateBody) -> None:
         await call(sid, "update", body.ports, body.mult, force=body.force)
+        act(sid, "Changed the rate", ports=body.ports, mult=body.mult)
 
     # --- telemetry --------------------------------------------------------------------
     @app.get(
@@ -683,6 +852,7 @@ def create_app(
     @app.post("/api/servers/{sid}/stats/clear", status_code=204, responses=errors)
     async def clear_stats(sid: str, body: StatsClearBody) -> None:
         await call(sid, "clear_stats", body.ports)
+        act(sid, "Cleared the counters", ports=body.ports)
 
     # --- shared: profiles and events ----------------------------------------------------
     library = ProfileLibrary(settings.profile_sources)

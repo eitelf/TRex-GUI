@@ -40,6 +40,8 @@ export interface ServerState {
   port_groups: PortGroup[] | null; // null = TRex's default pairs
   /** last known state of TRex on the host, from its daemon (#30) */
   daemon_status: DaemonStatus | null;
+  /** test recording in progress (#31) */
+  recording: RecordingStatus | null;
   /** per-port name and LLDP/CDP switch (#25, #26); ports with defaults are absent */
   port_settings: Record<string, PortSettings>;
   effective_port_groups: PortGroup[];
@@ -156,6 +158,7 @@ export type ErrorCode =
   | "server_mode"
   | "daemon_unreachable"
   | "daemon_error"
+  | "report_not_found"
   | "client_not_found"
   | "timeout"
   | "api_version_mismatch"
@@ -315,4 +318,33 @@ export interface DaemonStatus {
   version: string | null;
   command: string | null;
   checked_at: number;
+}
+
+// --- test reports (#31) ------------------------------------------------------------------
+export interface RecordingStatus {
+  id: string;
+  server_id: string;
+  title: string;
+  started_at: number;
+  samples: number;
+  events: number;
+  actions: number;
+}
+
+export interface ReportInfo {
+  id: string;
+  server_id: string;
+  server_name: string;
+  title: string;
+  note: string;
+  mode: string | null;
+  started_at: number;
+  stopped_at: number;
+  duration_s: number;
+  total_lost: number;
+  outages: number;
+  longest_convergence_ms: number;
+  max_latency_us: number | null;
+  total_errors: number;
+  has_pdf: boolean;
 }

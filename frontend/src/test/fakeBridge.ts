@@ -3,6 +3,7 @@
 import { vi } from "vitest";
 
 import type {
+  ReportInfo,
   DaemonStatus,
   AstfSide,
   AstfStats,
@@ -72,6 +73,7 @@ export function serverState(over: Partial<ServerState> = {}): ServerState {
     port_groups: null,
     daemon: null,
     daemon_status: null,
+    recording: null,
     port_settings: {},
     effective_port_groups: [],
     ...over,
@@ -136,6 +138,7 @@ export function installFakeBridge(
     events: [] as TrexEvent[],
     catalog: CATALOG as ProfileCatalog,
     astf: astfStats(),
+    reports: [] as ReportInfo[],
   };
   const calls: Call[] = [];
   const handlers = new Map<string, Handler>();
@@ -171,6 +174,33 @@ export function installFakeBridge(
       );
     },
     // TRex daemon (#30): start/stop TRex, then (by default) connect
+    // test recording and reports (#31)
+    "POST /recording": (body, id) => {
+      const { title } = body as { title: string };
+      const recording = {
+        id: `rec${nextId++}`,
+        server_id: id!,
+        title: title || "Lab A test",
+        started_at: Date.now() / 1000,
+        samples: 0,
+        events: 0,
+        actions: 0,
+      };
+      state.servers = state.servers.map((x) => (x.id === id ? { ...x, recording } : x));
+      return { status: 201, json: recording };
+    },
+    "POST /recording/stop": (_b, id) => {
+      const s = find(id)!;
+      const r = reportInfo({ id: s.recording!.id, title: s.recording!.title, server_id: id! });
+      state.reports = [r, ...state.reports];
+      state.servers = state.servers.map((x) => (x.id === id ? { ...x, recording: null } : x));
+      return { json: r };
+    },
+    "GET /reports": () => ({ json: state.reports }),
+    "DELETE /reports/:id": (body) => {
+      const { id } = body as { id: string };
+      state.reports = state.reports.filter((r) => r.id !== id);
+    },
     "GET /daemon": (_b, id) => ({ json: find(id)?.daemon_status }),
     "POST /daemon/start": (body, id) => {
       const { mode, connect } = body as { mode: "STL" | "ASTF" | null; connect: boolean };
@@ -237,10 +267,15 @@ export function installFakeBridge(
     const key = `${method} ${path}`;
     // per-port routes (#25): the handler gets the port number in the body as "port"
     const pm = path.match(/^\/ports\/(\d+)\/settings$/);
-    const route = pm ? `${method} /ports/:port/settings` : key;
+    const rm = path.match(/^\/reports\/([^/]+)$/); // /reports/{id} (#31)
+    const route = pm ? `${method} /ports/:port/settings` : rm ? `${method} /reports/:id` : key;
     const h = handlers.get(key) ?? handlers.get(route) ?? defaults[route];
-    const r =
-      (h ? h(pm ? { ...(body as object), port: Number(pm[1]) } : body, server) : undefined) ?? {}; // a handler may throw = network error
+    const routeBody = pm
+      ? { ...(body as object), port: Number(pm[1]) }
+      : rm
+        ? { ...(body as object), id: decodeURIComponent(rm[1]) }
+        : body;
+    const r = (h ? h(routeBody, server) : undefined) ?? {}; // a handler may throw = network error
     const status = r.status ?? (r.json === undefined ? 204 : 200);
     return new Response(status === 204 ? null : JSON.stringify(r.json), {
       status,
@@ -459,6 +494,28 @@ export function daemonStatus(over: Partial<DaemonStatus> = {}): DaemonStatus {
     version: "v3.08",
     command: null,
     checked_at: 1_700_000_000,
+    ...over,
+  };
+}
+
+/** A finished report (#31). */
+export function reportInfo(over: Partial<ReportInfo> = {}): ReportInfo {
+  return {
+    id: "rep1",
+    server_id: SRV,
+    server_name: "Lab A",
+    title: "Pull cable A",
+    note: "",
+    mode: "STL",
+    started_at: 1_700_000_000,
+    stopped_at: 1_700_000_065,
+    duration_s: 65,
+    total_lost: 2350,
+    outages: 1,
+    longest_convergence_ms: 2350,
+    max_latency_us: 24800,
+    total_errors: 0,
+    has_pdf: true,
     ...over,
   };
 }

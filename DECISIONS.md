@@ -650,3 +650,62 @@ Status values: `Accepted` · `Proposed` (awaiting user confirmation) · `Superse
   API and demo mode.
 - **Rejected:** SSH from the GUI (credentials on the GUI server, CLI control); an own agent
   on the TRex host (the release already has one).
+
+## D-028 — Test recordings and PDF reports on the GUI server (#31)
+- **Date:** 2026-12-02 · **Status:** Accepted (user: a Record button; PDFs kept on the GUI
+  server)
+- **Recording:** `POST /api/servers/{id}/recording {title, note}` -> one recording per
+  server.
+  - At the start it takes the setup: server, TRex info, ports (link, MAC, LLDP/CDP
+    neighbors), effective port groups, port names.
+  - Every second the poller then adds a sample (port counters, port state, pg_id stats,
+    ASTF stats). It also polls without a browser when a recording runs. Samples are timed
+    by the stats' own timestamp.
+  - The server's events (via a hub listener) and the traffic actions taken through the API
+    (profile + tunables + directions, start/rate/stop/pause/resume, ASTF start, clear
+    counters) are recorded with their parameters.
+  - Stop (`.../recording/stop`) or a disconnect/TRex stop ends it. It also ends after 24 h.
+- **Analysis** (`reports/analysis.py`, pure functions):
+  - Directions come from the port groups (src[i] -> dst[i], plus reverse when
+    bidirectional). Per interval: sent = Δopackets(src), received = Δipackets(dst).
+  - An **outage** is consecutive intervals with received < 90 % of sent.
+  - **Convergence time is loss-derived (RFC 6412)**: lost ÷ send rate. That gives ms
+    resolution from 1 s samples; the window itself is 1 s coarse.
+  - Intervals in which counters went back (Clear counters) are skipped and counted.
+  - pg_id streams: loss from the flow counters only from a reading where the stream has
+    stopped sending. TRex reads a stream's TX and RX at slightly different moments: a clean
+    run showed a "convergence" of 244 ms before this rule. Latency
+    (min/avg/max incl. the per-second max), jitter, dropped/out-of-order/duplicates come
+    from the latency streams. ASTF: connections, max active flows and cps, error counters,
+    latency.
+- **PDF** (`reports/pdf.py`, ReportLab, BSD): A4 with summary, setup, neighbors, actions,
+  loss and convergence per direction, an outage table, one sent-vs-received chart per
+  direction, a pg_id table and latency chart, ASTF, port counters, link changes, events and
+  the method.
+  - Charts follow D-020: the validated palette (re-run against white: passes; contrast WARN
+    relieved by legend + end labels + the tables), colour follows the port, one y-axis,
+    neutral outage bands (status colours reserved), the first line wider where lines
+    coincide.
+  - Rates in the charts come from the same counter deltas as the tables.
+  - Font: Bitstream Vera (bundled with ReportLab), embedded; arrows become `-> <->`;
+    glyphs it lacks become `?`.
+- **Storage:** `<data dir>/reports/<id>.json` (the recording, so it can be rendered
+  again), `<id>.pdf` and `<id>.info.json` (list entry). API: `GET /api/reports`,
+  `GET /api/reports/{id}`, `GET /api/reports/{id}/pdf` (attachment), `DELETE`. Ids are
+  checked to be alphanumeric.
+- **UI:** a *Record test…* control in each server's header on Traffic Profile and
+  Telemetry (name + note, then "Recording · name · m:ss" and *Stop and create report*,
+  then a PDF link). A **Reports** page lists the key results (lost, outages, longest
+  convergence, max latency, errors) with PDF download and delete.
+- **Tests:**
+  - Unit: loss-derived convergence of 2350 lost packets at 1000 pps = 2350 ms; short
+    outages; small loss without an outage; counter resets; streams settled or still
+    sending.
+  - API: the simulated adapter can pull a cable (`simulate_link_down`: frames lost, Link
+    Down/Up events), and record -> outage -> stop gives exactly that.
+  - Live: the Docker memif link can't be unplugged (TRex accepts `link_up=False` there but
+    traffic keeps flowing), so the live test checks a clean pg_id run gives no false loss.
+  - E2E: record, run, stop, Reports page, PDF download.
+- **Rejected:** browser-only export (the browser holds only 10 minutes and loses it when
+  the tab closes; no archive); recording each traffic run automatically (setup actions
+  between runs would be lost); a heavy charting stack (matplotlib) for the PDF.

@@ -52,6 +52,10 @@ const EXPLAIN: Partial<Record<ApiError["code"], { title: string; hint: string }>
     title: "Unauthorized",
     hint: "The bridge requires an API token.",
   },
+  report_not_found: {
+    title: "Report not found",
+    hint: "It may have been deleted; reload the Reports page.",
+  },
   daemon_unreachable: {
     title: "TRex daemon not reachable",
     hint: "Start trex_daemon_server on the TRex host (see README) and check the daemon port in the server entry.",

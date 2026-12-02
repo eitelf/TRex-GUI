@@ -51,6 +51,9 @@ silently drifting.
 - **LLDP/CDP discovery is a per-port switch**, off by default (#26, 2026-12-01). Ports can be
   named; group and role are separate columns (#25).
 - **ASTF** (#8, 2026-12-01): supported next to STL; the bridge picks the mode on connect.
+- **Test reports** (#31, 2026-12-02): a *Record test* button per server; the GUI server
+  records and renders PDF reports kept on a Reports page. Focus: errors, latency,
+  lost packets and convergence time (e.g. pulling a cable while traffic runs).
 - **TRex start/stop from the GUI via TRex's daemon** (#30, 2026-12-02): the mode (STL or
   ASTF) is chosen in the GUI. TRex-Demo is one TRex switched from the GUI (no second
   ASTF container).
