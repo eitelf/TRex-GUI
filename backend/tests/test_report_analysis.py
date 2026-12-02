@@ -148,8 +148,10 @@ def test_pg_id_streams_exact_loss_and_latency():
     rec = outage_recording(0)
     rec.samples[0].pgids = pg(0, 0, 0, 50, pps=0)  # not started yet
     rec.samples[5].pgids = pg(2500, 1800, 40, 25_000)  # latency spike during the outage
-    rec.samples[8].pgids = pg(4000, 3100, 41, 60)  # still sending: TX/RX not final
-    rec.samples[-1].pgids = pg(5000, 4290, 41, 60, pps=0)  # stopped: counters final
+    rec.samples[7].pgids = pg(4000, 3100, 41, 60)  # still sending: TX/RX not final
+    rec.samples[8].pgids = pg(5000, 4170, 41, 60, pps=0)  # stopped, RX still catching up
+    rec.samples[9].pgids = pg(5000, 4290, 41, 60, pps=0)
+    rec.samples[-1].pgids = pg(5000, 4290, 41, 60, pps=0)  # unchanged: counters final
     (s7, s8) = analyze(rec).streams
     assert (s7.pg_id, s7.lost_packets, s7.settled) == (7, 710, True)
     assert s7.convergence_ms == pytest.approx(1420)  # 710 lost at 500 pps
@@ -178,3 +180,17 @@ def test_direction_result_handles_missing_ports_and_empty():
     empty = Recording(**{**rec.model_dump(), "samples": []})
     a = analyze(empty)
     assert a.directions == [] and a.samples == 0
+
+
+def test_stream_just_stopped_with_lagging_rx_claims_no_loss():
+    """CI: one reading after the stop, RX not yet caught up -> not final, no loss."""
+    rec = outage_recording(0)
+    rec.samples[0].pgids = PgidStats(timestamp=0, flow=[FlowStats(pg_id=7, tx_pps=0)])
+    rec.samples[-2].pgids = PgidStats(
+        timestamp=0, flow=[FlowStats(pg_id=7, tx_pkts=4500, rx_pkts=4480, tx_pps=500)]
+    )
+    rec.samples[-1].pgids = PgidStats(
+        timestamp=0, flow=[FlowStats(pg_id=7, tx_pkts=5000, rx_pkts=4879, tx_pps=0)]
+    )
+    (s7,) = analyze(rec).streams
+    assert (s7.lost_packets, s7.settled, s7.convergence_ms) == (0, False, None)

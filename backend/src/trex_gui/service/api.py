@@ -106,6 +106,7 @@ class BridgeSettings:
     daemon_start_timeout: float = 120.0
     # test reports (#31): folder for recordings and PDFs; None = in memory only (tests)
     reports_dir: Path | None = None
+    report_settle: float = 1.1  # seconds between the two final readings of a recording
 
 
 # --- request / response bodies --------------------------------------------------------
@@ -348,7 +349,9 @@ def create_app(
                 ),
             )
             if not keep:
-                await finish_recording(server_id, "the recording reached its maximum length")
+                await finish_recording(
+                    server_id, "the recording reached its maximum length", final_samples=False
+                )
 
     async def poll_once() -> None:
         # servers are polled concurrently: each has its own worker thread (D-019). Without a
@@ -539,7 +542,17 @@ def create_app(
     def act(sid: str, text: str, **details: Any) -> None:
         reports.add_action(sid, text, **details)
 
-    async def finish_recording(sid: str, why: str | None = None) -> ReportInfo:
+    async def finish_recording(
+        sid: str, why: str | None = None, final_samples: bool = True
+    ) -> ReportInfo:
+        if final_samples and sessions.is_connected(sid):
+            # two last readings a second apart: counters of streams that just stopped settle
+            # (RX lags the stop), so the report gets final per-stream loss (#31)
+            for i in range(2):
+                if i:
+                    await asyncio.sleep(settings.report_settle)
+                with contextlib.suppress(TrexGuiError):
+                    await poll_server(sid)
         info = await asyncio.to_thread(reports.stop, sid)
         msg = f"Test report ready: {info.title}" + (f" ({why})" if why else "")
         await hub.record(

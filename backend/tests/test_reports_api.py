@@ -17,7 +17,7 @@ def env(tmp_path):
     app = create_app(
         lambda: FakeTrexAdapter(port_count=2, clock=lambda: clock[0]),
         # the background poller stays asleep: the test drives the sampling
-        BridgeSettings(stats_interval=3600, reports_dir=tmp_path / "reports"),
+        BridgeSettings(stats_interval=3600, reports_dir=tmp_path / "reports", report_settle=0),
     )
     with TestClient(app) as c:
         sid = c.post("/api/servers", json={"name": "Lab A", "host": "10.0.0.1"}).json()["id"]

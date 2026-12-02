@@ -144,8 +144,15 @@ def stream_results(rec: Recording) -> list[StreamResult]:
         pps = sum(rates) / len(rates) if rates else 0.0
         # TRex counts a stream's TX and RX at slightly different moments: only once it has
         # stopped sending are tx - rx real losses. Use the last such reading (#31).
+        # "Stopped" alone is not enough: the RX counter lags the stop by a fraction of a
+        # second (seen in CI). Final = two readings after the stop with the same counters.
         last_sending = max((i for i, f in enumerate(series) if f.tx_pps > 0), default=-1)
-        settled = [f for f in series[last_sending + 1 :] if f.tx_pps == 0]
+        after = [f for f in series[last_sending + 1 :] if f.tx_pps == 0]
+        settled = [
+            b
+            for a, b in zip(after, after[1:], strict=False)
+            if (a.tx_pkts, a.rx_pkts) == (b.tx_pkts, b.rx_pkts)
+        ]
         base = series[0]
         end = settled[-1] if settled else series[-1]
         base_tx, base_rx = (base.tx_pkts, base.rx_pkts) if base is not end else (0, 0)

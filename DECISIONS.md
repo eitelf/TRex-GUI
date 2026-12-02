@@ -672,9 +672,12 @@ Status values: `Accepted` · `Proposed` (awaiting user confirmation) · `Superse
   - **Convergence time is loss-derived (RFC 6412)**: lost ÷ send rate. That gives ms
     resolution from 1 s samples; the window itself is 1 s coarse.
   - Intervals in which counters went back (Clear counters) are skipped and counted.
-  - pg_id streams: loss from the flow counters only from a reading where the stream has
-    stopped sending. TRex reads a stream's TX and RX at slightly different moments: a clean
-    run showed a "convergence" of 244 ms before this rule. Latency
+  - pg_id streams: loss from the flow counters only once they are final: two readings
+    after the stream stopped with identical TX and RX. TRex reads a stream's TX and RX at
+    slightly different moments, and RX lags the stop by a fraction of a second. A clean
+    run showed a "convergence" of 242–244 ms before this rule (locally, then in CI with
+    one reading after the stop). Stopping a recording takes two final readings 1 s apart,
+    so streams that were just stopped settle; otherwise the report says "still sending". Latency
     (min/avg/max incl. the per-second max), jitter, dropped/out-of-order/duplicates come
     from the latency streams. ASTF: connections, max active flows and cps, error counters,
     latency.
