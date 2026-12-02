@@ -226,9 +226,10 @@ def analyze(rec: Recording) -> Analysis:
     ports = port_results(rec) if len(s) > 1 else []
     streams = stream_results(rec)
     astf = astf_result(rec)
-    convergences = [o.convergence_ms for d in directions for o in d.outages] + [
-        st.convergence_ms for st in streams if st.convergence_ms and st.lost_packets
-    ]
+    # the headline convergence comes from the port counters per direction only: per-stream
+    # flow statistics can undercount RX (seen with TRex --software in CI: 0 lost on the
+    # ports, ~190 "lost" in a pg_id stream), so they stay in the streams table
+    convergences = [o.convergence_ms for d in directions for o in d.outages]
     latencies = [st.latency_max_us for st in streams if st.latency_max_us] + (
         [astf.latency_max_us] if astf and astf.latency_max_us else []
     )

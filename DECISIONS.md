@@ -677,7 +677,11 @@ Status values: `Accepted` · `Proposed` (awaiting user confirmation) · `Superse
     slightly different moments, and RX lags the stop by a fraction of a second. A clean
     run showed a "convergence" of 242–244 ms before this rule (locally, then in CI with
     one reading after the stop). Stopping a recording takes two final readings 1 s apart,
-    so streams that were just stopped settle; otherwise the report says "still sending". Latency
+    so streams that were just stopped settle; otherwise the report says "still sending".
+    Even then, TRex `--software` flow statistics can count fewer RX than the port counters
+    (CI: 0 lost on the ports, ~190 "lost" in the stream). So the summary's lost packets,
+    outages and **convergence come from the port counters per direction only**; stream
+    loss stays in the streams table as TRex's flow counters. Latency
     (min/avg/max incl. the per-second max), jitter, dropped/out-of-order/duplicates come
     from the latency streams. ASTF: connections, max active flows and cps, error counters,
     latency.

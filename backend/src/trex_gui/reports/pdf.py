@@ -335,8 +335,10 @@ METHOD = (
     "Convergence time is loss-derived (RFC 6412): lost packets divided by the send "
     "rate. With a constant rate this resolves milliseconds although samples come once"
     " a second; the outage window itself is only as fine as the samples. For streams "
-    "with flow statistics (pg_id) the loss is exact per stream; latency streams add "
-    "min/avg/max latency, jitter and sequence errors. Intervals in which counters "
+    "with flow statistics (pg_id) TRex also counts per stream, once the stream has "
+    "stopped and its counters are final; in software mode its RX count can fall short, "
+    "so loss and convergence in the summary come from the port counters. Latency "
+    "streams add min/avg/max latency, jitter and sequence errors. Intervals in which counters "
     "were cleared are left out. "
 )
 
@@ -575,7 +577,9 @@ def render(rec: Recording, a: Analysis) -> bytes:
 
     # pg_id streams
     if a.streams:
-        out.append(Paragraph("Streams with statistics (pg_id): loss and latency", st["h1"]))
+        out.append(
+            Paragraph("Streams with statistics (pg_id): flow counters and latency", st["h1"])
+        )
         rows = [
             [
                 "pg_id",
