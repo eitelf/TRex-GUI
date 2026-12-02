@@ -160,9 +160,15 @@ class FakeTrexAdapter(TrexAdapter):
 
     # --- connection -------------------------------------------------------------------
     def connect(self, config: ConnectionConfig) -> ServerInfo:
-        if self.mode == "STL" and "astf" in config.host.lower():
-            # simulated ASTF server (host name contains "astf"), like a real one answers (#8)
-            raise ServerModeError("the server runs TRex in ASTF mode", "ASTF")
+        running = fake_trex_mode(config.host)
+        if running is None:  # stopped through the simulated daemon (#30)
+            raise ConnectionFailedError(
+                f"cannot connect to {config.host}:{config.sync_port}: connection refused "
+                "(TRex is not running)"
+            )
+        if self.mode != running:
+            # like a real server of the other mode answers (#8)
+            raise ServerModeError(f"the server runs TRex in {running} mode", running)
         if not self._reachable:
             raise ConnectionFailedError(
                 f"cannot connect to {config.host}:{config.sync_port} (fake: unreachable)"
@@ -636,3 +642,66 @@ class FakeAstfAdapter(FakeTrexAdapter):
             server=side(opened * 30_000, opened * 300),
             latency=latency,
         )
+
+
+# --- simulated TRex daemon (#30) ----------------------------------------------------------
+#: TRex per simulated host: "STL" / "ASTF" while running, None when stopped. Hosts not
+#: listed run TRex in the mode their name suggests ("astf" in the name -> ASTF).
+FAKE_TREX: dict[str, str | None] = {}
+
+
+def fake_trex_mode(host: str) -> str | None:
+    if host in FAKE_TREX:
+        return FAKE_TREX[host]
+    return "ASTF" if "astf" in host.lower() else "STL"
+
+
+class FakeDaemon:
+    """Simulated trex_daemon_server for demo mode and tests. A host name containing
+    "nodaemon" has no daemon."""
+
+    def __init__(self, host: str, settings: Any, user: str, **_: Any) -> None:
+        self.host, self.settings, self.user = host, settings, user
+
+    def _check(self) -> None:
+        from .daemon import DaemonUnreachableError
+
+        if "nodaemon" in self.host.lower():
+            raise DaemonUnreachableError(
+                f"no TRex daemon at {self.host}:{self.settings.port} (connection refused)"
+            )
+
+    def status(self) -> Any:
+        from .daemon import DaemonStatus, DaemonUnreachableError
+
+        try:
+            self._check()
+        except DaemonUnreachableError as e:
+            return DaemonStatus(reachable=False, message=e.message)
+        mode = fake_trex_mode(self.host)
+        return DaemonStatus(
+            reachable=True,
+            running=mode is not None,
+            mode=mode,  # type: ignore[arg-type]
+            state="Running" if mode else "Idle",
+            message="TRex is Running" if mode else "TRex is Idle",
+            version="v3.08",
+            command=f"./t-rex-64 -i{' --astf' if mode == 'ASTF' else ''}" if mode else None,
+        )
+
+    def start(self, mode: str, timeout: float = 120) -> None:
+        from .daemon import DaemonError
+
+        self._check()
+        if fake_trex_mode(self.host) is not None:
+            raise DaemonError("TRex is already running; stop it first")
+        FAKE_TREX[self.host] = mode
+
+    def stop(self) -> None:
+        self._check()
+        FAKE_TREX[self.host] = None
+
+    def log(self) -> str:
+        self._check()
+        mode = fake_trex_mode(self.host)
+        return f"Starting TRex v3.08 please wait ...\n(simulated {mode or 'stopped'})\n"

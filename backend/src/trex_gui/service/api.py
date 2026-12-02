@@ -18,7 +18,7 @@ from collections import deque
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
@@ -26,7 +26,14 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .. import __version__
-from ..adapter import TrexAdapter, TrexGuiError
+from ..adapter import (
+    ApiTimeoutError,
+    ConnectionFailedError,
+    InvalidStateError,
+    TrexAdapter,
+    TrexGuiError,
+)
+from ..adapter.daemon import DaemonSettings, DaemonStatus, TrexDaemon
 from ..adapter.models import (
     AstfStartRequest,
     AstfStats,
@@ -56,6 +63,8 @@ log = logging.getLogger("trex_gui.bridge")
 HTTP_STATUS = {
     "not_connected": 409,
     "server_mode": 409,
+    "daemon_unreachable": 502,
+    "daemon_error": 502,
     "connection_failed": 502,
     "client_not_found": 503,
     "timeout": 504,
@@ -87,6 +96,10 @@ class BridgeSettings:
     seed_servers: list[ServerEntryIn] = field(default_factory=list)
     # LLDP/CDP (#26): how often the bridge runs discovery on servers that use it
     discovery_interval: float = 2.0
+    # TRex daemon (#30): how often the state of managed servers is refreshed, and the
+    # longest a start may take (incl. connecting right after)
+    daemon_interval: float = 5.0
+    daemon_start_timeout: float = 120.0
 
 
 # --- request / response bodies --------------------------------------------------------
@@ -122,6 +135,17 @@ class ServerState(ServerEntry):
     info: ServerInfo | None = None
     # the groups in effect: the stored ones, or TRex's pairs once the port count is known
     effective_port_groups: list[PortGroup] = Field(default_factory=list)
+    # last known state of TRex on the host, from its daemon (#30); None = not managed
+    daemon_status: DaemonStatus | None = None
+
+
+class DaemonStartBody(BaseModel):
+    mode: Literal["STL", "ASTF"] | None = Field(None, description="default: the entry's mode")
+    connect: bool = Field(True, description="connect right after TRex is up")
+
+
+class DaemonLog(BaseModel):
+    log: str
 
 
 class PortGroupsBody(BaseModel):
@@ -190,16 +214,21 @@ def create_app(
     adapter_factory: Callable[[], TrexAdapter],
     settings: BridgeSettings | None = None,
     mode_factories: dict[str, Callable[[], TrexAdapter]] | None = None,
+    daemon_factory: Callable[[str, DaemonSettings, str], TrexDaemon] | None = None,
 ) -> FastAPI:
     """``adapter_factory`` makes the STL adapter; ``mode_factories`` the adapters for other
     TRex modes ({"ASTF": ...}), used when a server answers that it runs that mode (#8)."""
     settings = settings or BridgeSettings()
     store = ServerStore(settings.servers_file)
     # seed entries are added when no entry of that name exists (e.g. a new demo server)
-    known = {e.name.casefold() for e in store.list()}
+    known = {e.name.casefold(): e for e in store.list()}
     for seed in settings.seed_servers:
-        if seed.name.casefold() not in known:
+        old = known.get(seed.name.casefold())
+        if old is None:
             store.create(seed)
+        elif seed.daemon is not None and old.daemon is None:
+            # an entry from before #30 learns that its TRex has a daemon (e.g. TRex-Demo)
+            store.update(old.id, ServerEntryIn(**{**old.model_dump(), "daemon": seed.daemon}))
     sessions = SessionManager(adapter_factory, mode_factories)
     hub = Hub(settings.event_history)
 
@@ -209,8 +238,46 @@ def create_app(
         if effective is None:
             effective = default_port_groups(info.port_count) if info else []
         return ServerState(
-            **e.model_dump(), connected=e.id in live, info=info, effective_port_groups=effective
+            **e.model_dump(),
+            connected=e.id in live,
+            info=info,
+            effective_port_groups=effective,
+            daemon_status=daemon_cache.get(e.id) if e.daemon else None,
         )
+
+    # --- TRex daemon (#30) -------------------------------------------------------------
+    daemon_cache: dict[str, DaemonStatus] = {}
+
+    def daemon_of(e: ServerEntry) -> TrexDaemon:
+        if e.daemon is None:
+            raise InvalidStateError(
+                f"{e.name}: no TRex daemon configured; set it up in the server entry"
+            )
+        if daemon_factory is None:
+            raise InvalidStateError("starting TRex is not available in this bridge")
+        return daemon_factory(e.host, e.daemon, e.username)
+
+    async def refresh_daemon(e: ServerEntry) -> DaemonStatus:
+        st = await asyncio.to_thread(daemon_of(e).status)
+        daemon_cache[e.id] = st
+        return st
+
+    async def daemon_once() -> None:
+        managed = [e for e in store.list() if e.daemon is not None]
+        before = {e.id: daemon_cache.get(e.id) for e in managed}
+        await asyncio.gather(*(refresh_daemon(e) for e in managed), return_exceptions=True)
+        changed = any(
+            (before[e.id] is None) != (daemon_cache.get(e.id) is None)
+            or (
+                before[e.id] is not None
+                and daemon_cache.get(e.id) is not None
+                and before[e.id].model_dump(exclude={"checked_at"})
+                != daemon_cache[e.id].model_dump(exclude={"checked_at"})
+            )
+            for e in managed
+        )
+        if changed:
+            await push_servers()
 
     def server_states() -> list[ServerState]:
         live = sessions.connected()
@@ -301,8 +368,15 @@ def create_app(
 
     async def poller() -> None:
         next_discovery = 0.0
+        next_daemon = 0.0
         while True:
             await asyncio.sleep(settings.stats_interval)
+            if hub.clients and time.monotonic() >= next_daemon:
+                next_daemon = time.monotonic() + settings.daemon_interval
+                try:
+                    await daemon_once()
+                except Exception:
+                    log.exception("daemon status tick failed")
             if time.monotonic() >= next_discovery:
                 next_discovery = time.monotonic() + settings.discovery_interval
                 try:
@@ -421,6 +495,83 @@ def create_app(
         store.get(sid)
         await sessions.disconnect(sid)
         await push_servers()
+
+    # --- TRex daemon (#30): start/stop TRex in STL or ASTF mode ---------------------------
+    @app.get("/api/servers/{sid}/daemon", response_model=DaemonStatus, responses=errors)
+    async def daemon_status(sid: str) -> DaemonStatus:
+        """State of TRex on the host, asked from its trex_daemon_server now."""
+        st = await refresh_daemon(store.get(sid))
+        await push_servers()
+        return st
+
+    @app.post("/api/servers/{sid}/daemon/start", response_model=ServerState, responses=errors)
+    async def daemon_start(sid: str, body: DaemonStartBody) -> ServerState:
+        """Start TRex through its daemon in STL or ASTF mode, then (by default) connect."""
+        e = store.get(sid)
+        d = daemon_of(e)
+        mode = body.mode or (e.daemon.mode if e.daemon else "STL")
+        try:
+            await asyncio.to_thread(d.start, mode, settings.daemon_start_timeout)
+        finally:
+            await refresh_daemon(e)
+            await push_servers()
+        await hub.record(
+            [
+                Event(
+                    timestamp=time.time(),
+                    severity=EventSeverity.INFO,
+                    source="bridge",
+                    message=f"TRex started in {mode} mode",
+                    server=sid,
+                )
+            ]
+        )
+        if body.connect:
+            # the daemon reports "running" a moment before TRex answers RPC: retry briefly
+            deadline = time.monotonic() + 30
+            while True:
+                try:
+                    await sessions.connect(sid, e.connection())
+                    store.touch_connected(sid)
+                    break
+                except (ConnectionFailedError, ApiTimeoutError):
+                    if time.monotonic() > deadline:
+                        raise
+                    await asyncio.sleep(1)
+            await push_servers()
+        return server_state(store.get(sid), sessions.connected())
+
+    @app.post("/api/servers/{sid}/daemon/stop", response_model=ServerState, responses=errors)
+    async def daemon_stop(sid: str) -> ServerState:
+        """Stop TRex on the host. This GUI disconnects first (its traffic stops, its ports
+        are released); other users' sessions end with TRex."""
+        e = store.get(sid)
+        d = daemon_of(e)
+        if sessions.is_connected(sid):
+            with contextlib.suppress(TrexGuiError):
+                await sessions.disconnect(sid)
+        try:
+            await asyncio.to_thread(d.stop)
+        finally:
+            await refresh_daemon(e)
+            await push_servers()
+        await hub.record(
+            [
+                Event(
+                    timestamp=time.time(),
+                    severity=EventSeverity.INFO,
+                    source="bridge",
+                    message="TRex stopped",
+                    server=sid,
+                )
+            ]
+        )
+        return server_state(store.get(sid), sessions.connected())
+
+    @app.get("/api/servers/{sid}/daemon/log", response_model=DaemonLog, responses=errors)
+    async def daemon_log(sid: str) -> DaemonLog:
+        """TRex's own output (startup, errors) as the daemon keeps it."""
+        return DaemonLog(log=await asyncio.to_thread(daemon_of(store.get(sid)).log))
 
     @app.put("/api/servers/{sid}/port-groups", response_model=ServerState, responses=errors)
     async def set_port_groups(sid: str, body: PortGroupsBody) -> ServerState:

@@ -182,6 +182,19 @@ There is no pause in ASTF. TRex runs the client side of every flow on the even p
 the server side on the odd ports. Telemetry adds *Flows (ASTF)* (client vs server
 connections, active flows, bytes, errors and drops) and *Latency (ASTF)* (D-025).
 
+**Starting and stopping TRex (daemon):** a server entry can say that TRex's own daemon,
+`trex_daemon_server` (part of every TRex release, port 8090), runs on its host. Tick
+*TRex daemon runs on this host* in the entry. You can set the default mode, config file,
+cores, software mode and more TRex arguments there. The Server page then shows TRex's
+state (*Stopped*, *Running · STL*, *Running · ASTF*, *Daemon unreachable*) and offers:
+
+- **Start STL** / **Start ASTF**: start TRex in that mode, then connect;
+- **Stop TRex**: shuts TRex down for everyone, after asking;
+- **TRex log**: TRex's own output.
+
+So a server can be saved and managed while TRex is down. Set the daemon up on the TRex host
+as described in *TRex daemon on the TRex host* below (D-027).
+
 **Stopping traffic:** the red **Stop traffic** button in the header is active on every page
 whenever any port on the TRex server is sending, whoever started it (this GUI, the TRex
 console, another GUI or a script). TRex only lets a port's owner stop it, so for traffic
@@ -202,11 +215,11 @@ below, or pick unprivileged ports for a quick try: `trex-gui --port 8080`.
 
 A permanent all-in-one container for testing and demos on your own machine. It runs TRex
 v3.08 with **4 ports** (0↔1 and 2↔3 looped to each other, so you can try port groups and
-run different profiles at the same time) **and** the GUI, already set up to use that TRex.
-A second container, **TRex-Demo-ASTF**, runs a TRex in ASTF mode. The GUI lists it as
-"TRex-Demo ASTF" (local tools: `127.0.0.1:4511`). After ASTF traffic, its emulated
-port link can replay old frames: counters move while idle and old LLDP/CDP neighbors
-come back. `docker restart TRex-Demo-ASTF` clears it (D-026).
+run different profiles at the same time), TRex's **daemon** (`trex_daemon_server`) **and**
+the GUI, already set up to use that TRex. You start and stop TRex from the GUI and choose
+**STL or ASTF** each time (D-027). After ASTF traffic, the emulated port link can replay
+old frames (counters move while idle, old LLDP/CDP neighbors come back); stopping and
+starting TRex from the GUI clears it (D-026).
 It restarts on its own after a crash, a Docker restart or a reboot (D-016).
 
 ```sh
@@ -216,8 +229,9 @@ python scripts/trex_demo.py logs
 python scripts/trex_demo.py down     # stop and remove (settings and certificate are kept)
 ```
 
-Open **http://127.0.0.1/**. The Server page already lists **TRex-Demo (this container)**;
-click **Connect**. Example profiles are under `/opt/trex/stl/` (e.g. `/opt/trex/stl/udp_1pkt_simple.py`).
+Open **http://127.0.0.1/**. The Server page already lists **TRex-Demo (this container)**.
+TRex is stopped at first: click **Start STL** or **Start ASTF** (about 10 s under
+emulation; the GUI connects by itself). Example profiles are under `/opt/trex/stl/` (e.g. `/opt/trex/stl/udp_1pkt_simple.py`).
 Your own profiles go into `docker/demo/profiles/` and appear as `/profiles/<file>`.
 
 - **Settings:** copy `docker/demo/.env.example` to `docker/demo/.env`, then run `up` again.
@@ -330,6 +344,34 @@ sudo systemctl disable --now trex-gui
 sudo rm /etc/systemd/system/trex-gui.service && sudo systemctl daemon-reload
 sudo rm -rf /opt/trex-gui /etc/trex-gui /var/lib/trex-gui && sudo userdel trex-gui
 ```
+
+## TRex daemon on the TRex host
+
+To start and stop TRex from the GUI, run TRex's daemon on each TRex host. It's part of the
+TRex release: `trex_daemon_server`, JSON-RPC on port 8090, runs as root because TRex needs
+it. Example for a release in `/opt/trex/v3.08`:
+
+```sh
+sudo tee /etc/systemd/system/trex-daemon.service >/dev/null <<'EOF'
+[Unit]
+Description=TRex daemon (starts/stops TRex for the TRex GUI)
+After=network-online.target
+
+[Service]
+WorkingDirectory=/opt/trex/v3.08
+ExecStartPre=/bin/mkdir -p /var/log/trex
+ExecStart=/opt/trex/v3.08/trex_daemon_server start-live
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+EOF
+sudo systemctl daemon-reload && sudo systemctl enable --now trex-daemon
+```
+
+Open port 8090 only to the GUI server. The daemon has no authentication, like TRex's own
+RPC ports. In the GUI, edit the server entry and tick *TRex daemon runs on this host*. The
+GUI only sends start options that consist of letters, digits and `_ = . , : / @ + -`.
 
 ## Contributing
 

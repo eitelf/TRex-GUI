@@ -994,3 +994,21 @@ a {
   display: grid;
   gap: 6px;
 }
+
+/* --- TRex daemon (#30) ---------------------------------------------------------------- */
+.dialog-wide {
+  max-width: min(900px, 100%);
+}
+
+.log-text {
+  max-height: 60vh;
+  overflow: auto;
+  margin: 0;
+  padding: 8px;
+  font-size: 12px;
+  background: var(--surface-2, var(--bg));
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}

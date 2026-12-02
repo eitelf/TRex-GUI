@@ -22,6 +22,6 @@ COPY entrypoint.sh /entrypoint.sh
 RUN sed -i 's/\r$//' /entrypoint.sh && chmod +x /entrypoint.sh
 
 WORKDIR ${TREX_DIR}
-# 4501: JSON-RPC (ZMQ REQ/REP), 4500: async publisher (ZMQ PUB)
-EXPOSE 4500 4501
+# 4501: JSON-RPC (ZMQ REQ/REP), 4500: async publisher (ZMQ PUB), 8090: trex_daemon_server
+EXPOSE 4500 4501 8090
 ENTRYPOINT ["/entrypoint.sh"]

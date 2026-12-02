@@ -25,6 +25,7 @@ BASE_URL = "https://trex-tgn.cisco.com/trex/release"
 DEFAULT_VERSION = "v3.08"
 PARTS = (
     "automation/trex_control_plane/interactive/",
+    "automation/trex_control_plane/stf/",  # CTRexClient for trex_daemon_server (#30)
     "external_libs/",
     "stl/",
     "astf/",

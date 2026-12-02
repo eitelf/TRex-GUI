@@ -185,6 +185,26 @@ def load_astf_api(client_path: str | os.PathLike[str] | None = None) -> ModuleTy
     return importlib.import_module("trex.astf.api")
 
 
+def load_daemon_client(client_path: str | os.PathLike[str] | None = None) -> ModuleType:
+    """Import ``trex_stf_lib.trex_client`` (``CTRexClient`` for trex_daemon_server, #30).
+
+    Release layout: ``automation/trex_control_plane/stf``; exported client: ``<dir>/stf``. Both
+    sit next to ``interactive``. The STL API is loaded first so TRex's module setup has run.
+    """
+    load_stl_api(client_path)
+    interactive, _ = resolve_client_dirs(client_path)
+    stf = interactive.parent / "stf"
+    if not (stf / "trex_stf_lib" / "trex_client.py").is_file():
+        raise TrexClientNotFoundError(
+            f"no TRex daemon client (stf/trex_stf_lib) next to {interactive}; "
+            "re-export or re-fetch the TRex client"
+        )
+    with _lock:
+        if str(stf) not in sys.path:
+            sys.path.append(str(stf))
+        return importlib.import_module("trex_stf_lib.trex_client")
+
+
 def trex_examples_dir(
     client_path: str | os.PathLike[str] | None = None, kind: str = "stl"
 ) -> Path | None:

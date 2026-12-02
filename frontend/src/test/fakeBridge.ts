@@ -3,6 +3,7 @@
 import { vi } from "vitest";
 
 import type {
+  DaemonStatus,
   AstfSide,
   AstfStats,
   PortGroup,
@@ -69,6 +70,8 @@ export function serverState(over: Partial<ServerState> = {}): ServerState {
     connected: false,
     info: null,
     port_groups: null,
+    daemon: null,
+    daemon_status: null,
     port_settings: {},
     effective_port_groups: [],
     ...over,
@@ -122,13 +125,11 @@ export function installFakeBridge(
   opts: { connected?: boolean; ports?: PortInfo[]; servers?: ServerState[] } = {},
 ) {
   const state = {
-    servers:
-      opts.servers ??
-      [
-        opts.connected
-          ? serverState({ connected: true, info: SERVER, last_connected_at: 1_700_000_100 })
-          : serverState(),
-      ],
+    servers: opts.servers ?? [
+      opts.connected
+        ? serverState({ connected: true, info: SERVER, last_connected_at: 1_700_000_100 })
+        : serverState(),
+    ],
     ports: opts.ports ?? [port(0), port(1)],
     /** ports per server id; servers not listed here use `ports` */
     portsBy: {} as Record<string, PortInfo[]>,
@@ -158,7 +159,9 @@ export function installFakeBridge(
     },
     "POST /connect": (_b, id) => {
       state.servers = state.servers.map((x) =>
-        x.id === id ? { ...x, connected: true, info: SERVER, last_connected_at: Date.now() / 1000 } : x,
+        x.id === id
+          ? { ...x, connected: true, info: SERVER, last_connected_at: Date.now() / 1000 }
+          : x,
       );
       return { json: SERVER };
     },
@@ -167,6 +170,31 @@ export function installFakeBridge(
         x.id === id ? { ...x, connected: false, info: null } : x,
       );
     },
+    // TRex daemon (#30): start/stop TRex, then (by default) connect
+    "GET /daemon": (_b, id) => ({ json: find(id)?.daemon_status }),
+    "POST /daemon/start": (body, id) => {
+      const { mode, connect } = body as { mode: "STL" | "ASTF" | null; connect: boolean };
+      const s = find(id)!;
+      const m = mode ?? s.daemon?.mode ?? "STL";
+      const status = daemonStatus({ running: true, mode: m, state: "Running" });
+      state.servers = state.servers.map((x) =>
+        x.id === id
+          ? {
+              ...x,
+              daemon_status: status,
+              ...(connect ? { connected: true, info: { ...SERVER, mode: m } } : {}),
+            }
+          : x,
+      );
+      return { json: withEffectiveGroups(find(id)!) };
+    },
+    "POST /daemon/stop": (_b, id) => {
+      state.servers = state.servers.map((x) =>
+        x.id === id ? { ...x, connected: false, info: null, daemon_status: daemonStatus() } : x,
+      );
+      return { json: withEffectiveGroups(find(id)!) };
+    },
+    "GET /daemon/log": () => ({ json: { log: "Starting TRex v3.08 please wait ...\n" } }),
     "PUT /port-groups": (body, id) => {
       const groups = (body as { groups: PortGroup[] | null }).groups;
       state.servers = state.servers.map((x) => (x.id === id ? { ...x, port_groups: groups } : x));
@@ -211,7 +239,8 @@ export function installFakeBridge(
     const pm = path.match(/^\/ports\/(\d+)\/settings$/);
     const route = pm ? `${method} /ports/:port/settings` : key;
     const h = handlers.get(key) ?? handlers.get(route) ?? defaults[route];
-    const r = (h ? h(pm ? { ...(body as object), port: Number(pm[1]) } : body, server) : undefined) ?? {}; // a handler may throw = network error
+    const r =
+      (h ? h(pm ? { ...(body as object), port: Number(pm[1]) } : body, server) : undefined) ?? {}; // a handler may throw = network error
     const status = r.status ?? (r.json === undefined ? 204 : 200);
     return new Response(status === 204 ? null : JSON.stringify(r.json), {
       status,
@@ -230,7 +259,8 @@ export function installFakeBridge(
     on: (key: string, h: Handler) => handlers.set(key, h),
     callsTo: (method: string, path: string, server?: string) =>
       calls.filter(
-        (c) => c.method === method && c.path === path && (server === undefined || c.server === server),
+        (c) =>
+          c.method === method && c.path === path && (server === undefined || c.server === server),
       ),
     ws: () => FakeWebSocket.instances.at(-1),
   };
@@ -270,7 +300,12 @@ export function snapshot(t: number, pps: number, over: Partial<StatsSnapshot> = 
     opackets: pps * t,
     tx_util: 0.1,
   });
-  const p1 = portStats(1, { rx_pps: pps, rx_bps: pps * 512, rx_bps_l1: pps * 672, ipackets: pps * t });
+  const p1 = portStats(1, {
+    rx_pps: pps,
+    rx_bps: pps * 512,
+    rx_bps_l1: pps * 672,
+    ipackets: pps * t,
+  });
   const total = portStats(null, {
     tx_pps: pps,
     rx_pps: pps,
@@ -328,9 +363,30 @@ export const CATALOG: ProfileCatalog = {
       mode: "STL",
       description: "Benchmark profile with selectable field engine",
       tunables: [
-        { name: "size", default: "64", type: "int", choices: null, required: false, help: "packet size" },
-        { name: "vm", default: null, type: "str", choices: ["var1", "var2"], required: false, help: null },
-        { name: "src", default: null, type: null, choices: null, required: true, help: "source IP" },
+        {
+          name: "size",
+          default: "64",
+          type: "int",
+          choices: null,
+          required: false,
+          help: "packet size",
+        },
+        {
+          name: "vm",
+          default: null,
+          type: "str",
+          choices: ["var1", "var2"],
+          required: false,
+          help: null,
+        },
+        {
+          name: "src",
+          default: null,
+          type: null,
+          choices: null,
+          required: true,
+          help: "source IP",
+        },
       ],
     },
     {
@@ -392,3 +448,17 @@ export function astfStats(over: Partial<AstfStats> = {}): AstfStats {
   };
 }
 
+/** A TRex daemon status (#30); defaults: daemon reachable, TRex stopped. */
+export function daemonStatus(over: Partial<DaemonStatus> = {}): DaemonStatus {
+  return {
+    reachable: true,
+    running: false,
+    mode: null,
+    state: "Idle",
+    message: "TRex is Idle",
+    version: "v3.08",
+    command: null,
+    checked_at: 1_700_000_000,
+    ...over,
+  };
+}

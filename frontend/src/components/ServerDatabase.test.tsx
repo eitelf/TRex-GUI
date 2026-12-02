@@ -50,6 +50,7 @@ describe("server database (#18)", () => {
         async_port: 4500,
         username: "trex-gui",
         sync_timeout: 8,
+        daemon: null, // not managed by a TRex daemon (#30)
       }),
     );
     expect(await screen.findByTestId("server-Rack 3")).toBeInTheDocument();

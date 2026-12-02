@@ -49,7 +49,7 @@ async function ensureServer(
   await page.getByRole("button", { name: "Add server" }).click();
   const form = page.getByRole("form", { name: "Save server" });
   await form.getByLabel("Name", { exact: true }).fill(name);
-  await form.getByLabel("Host").fill(o.host);
+  await form.getByLabel("Host", { exact: true }).fill(o.host);
   await form.getByLabel("RPC port").fill(String(o.rpc ?? 4501));
   await form.getByLabel("Async port").fill(String(o.async ?? 4500));
   await form.getByLabel("Username").fill(o.user ?? "e2e");
@@ -621,4 +621,65 @@ test("ASTF: LLDP/CDP neighbors, HTTP flows, counters and latency (#8 #29)", asyn
   await page.getByRole("button", { name: "Release" }).click();
   await expect(youTags(page)).toHaveCount(0);
   await disconnectServer(page, A);
+});
+
+const DAEMON_SERVER = process.env.E2E_TREX_DAEMON; // "host:daemon_port:rpc:async" (#30)
+
+test("TRex daemon: start STL, stop, start ASTF from the Server page (#30)", async ({ page }) => {
+  test.skip(!DAEMON_SERVER, "E2E_TREX_DAEMON (test image with --daemon) not set");
+  const [host, dport, rpc, asyn] = DAEMON_SERVER!.split(":");
+  const D = "E2E TRex daemon";
+  await openFresh(page);
+  if ((await row(page, D).count()) === 0) {
+    await page.getByRole("button", { name: "Add server" }).click();
+    const form = page.getByRole("form", { name: "Save server" });
+    await form.getByLabel("Name", { exact: true }).fill(D);
+    await form.getByLabel("Host", { exact: true }).fill(host);
+    await form.getByLabel("RPC port").fill(rpc);
+    await form.getByLabel("Async port").fill(asyn);
+    await form.getByLabel("Username").fill("e2e");
+    await form.getByLabel("Timeout (s)").fill("10");
+    await form.getByLabel(/TRex daemon runs on this host/).check();
+    await form.getByLabel("Daemon port").fill(dport);
+    await form.getByLabel("Config file").fill("/etc/trex_cfg.yaml");
+    await form.getByLabel("Cores (-c)").fill("1");
+    await form.getByLabel(/Software mode/).check();
+    await form.getByRole("button", { name: "Save server" }).click();
+  }
+  const r = row(page, D);
+  const trex = page.getByTestId(`trex-state-${D}`);
+  const stopIfRunning = async () => {
+    await expect(trex).not.toHaveText("checking…", { timeout: 30_000 });
+    if ((await trex.textContent())?.startsWith("Running")) {
+      await r.getByRole("button", { name: "Stop TRex" }).click();
+      await page.getByRole("dialog").getByRole("button", { name: "Stop TRex" }).click();
+    }
+    await expect(trex).toHaveText("Stopped", { timeout: 60_000 });
+  };
+  await stopIfRunning(); // TRex is down: the entry is still usable
+
+  await r.getByRole("button", { name: "Start STL" }).click();
+  await expect(trex).toHaveText("Running · STL", { timeout: 120_000 });
+  await expect(r).toContainText("Connected · v3.08");
+  await openPage(page, "Traffic Profile");
+  await expect(page.getByTestId(`mode-${D}`)).toHaveText("Stateless (STL)");
+  await expect(page.getByRole("table", { name: "Port list" }).getByRole("row")).toHaveCount(3);
+  await openPage(page, "Server");
+  await shot(page, "daemon-running");
+
+  await r.getByRole("button", { name: "Stop TRex" }).click();
+  await expect(page.getByRole("dialog")).toContainText("every session ends");
+  await page.getByRole("dialog").getByRole("button", { name: "Stop TRex" }).click();
+  await expect(trex).toHaveText("Stopped", { timeout: 60_000 });
+  await expect(r).toContainText("Disconnected");
+
+  await r.getByRole("button", { name: "Start ASTF" }).click();
+  await expect(trex).toHaveText("Running · ASTF", { timeout: 120_000 });
+  await openPage(page, "Traffic Profile");
+  await expect(page.getByTestId(`mode-${D}`)).toHaveText("Advanced Stateful (ASTF)");
+  await openPage(page, "Server");
+  await r.getByRole("button", { name: "TRex log" }).click();
+  await expect(page.getByRole("dialog", { name: `TRex log ${D}` })).toContainText("TRex");
+  await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
+  await stopIfRunning();
 });

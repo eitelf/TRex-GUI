@@ -1,9 +1,9 @@
 // Server page (#18): the bridge's server database (shared by everyone using this GUI) with
 // connect/disconnect, add, edit and delete, plus details of the servers currently shown.
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { api } from "../api/client";
-import type { ServerEntryIn, ServerState } from "../api/types";
+import type { DaemonStatus, ServerEntryIn, ServerState, TrexMode } from "../api/types";
 import { explainError, type Explained } from "../lib/errors";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ErrorBanner } from "./ErrorBanner";
@@ -33,13 +33,44 @@ const toEntry = (s: ServerState): ServerEntryIn => ({
   async_port: s.async_port,
   username: s.username,
   sync_timeout: s.sync_timeout,
+  daemon: s.daemon ?? null,
 });
+
+/** "Running · STL", "Stopped", "Daemon unreachable", "—" (not managed) (#30) */
+export function trexStateText(s: Pick<ServerState, "daemon" | "daemon_status">): string {
+  if (!s.daemon) return "—";
+  const d: DaemonStatus | null = s.daemon_status;
+  if (!d) return "checking…";
+  if (!d.reachable) return "Daemon unreachable";
+  if (d.running) return d.mode ? `Running · ${d.mode}` : `${d.state ?? "Running"}`;
+  return "Stopped";
+}
+
+const MODES: TrexMode[] = ["STL", "ASTF"];
 
 export function ServerDatabase({ servers, shown, onChanged, onConnected, onFailed }: Props) {
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<ServerState | null>(null);
   const [deleting, setDeleting] = useState<ServerState | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [starting, setStarting] = useState<{ id: string; mode: TrexMode } | null>(null);
+  const [stopping, setStopping] = useState<ServerState | null>(null);
+  const [log, setLog] = useState<{ server: string; text: string } | null>(null);
+
+  // managed servers whose TRex state is not known yet: ask their daemon once (#30); the
+  // bridge refreshes it every few seconds while a browser is open
+  const unknown = servers
+    .filter((x) => x.daemon && !x.daemon_status)
+    .map((x) => x.id)
+    .join(",");
+  useEffect(() => {
+    for (const id of unknown.split(",").filter(Boolean))
+      api
+        .server(id)
+        .daemonStatus()
+        .then(onChanged)
+        .catch(() => undefined);
+  }, [unknown, onChanged]);
   const [error, setError] = useState<(Explained & { server: string }) | null>(null);
 
   async function act(s: ServerState, fn: () => Promise<unknown>) {
@@ -60,6 +91,23 @@ export function ServerDatabase({ servers, shown, onChanged, onConnected, onFaile
 
   const connect = async (s: ServerState) => {
     if (await act(s, () => api.server(s.id).connect())) onConnected(s);
+  };
+
+  // start TRex in a mode, then connect (the bridge does both) (#30)
+  const start = async (s: ServerState, mode: TrexMode) => {
+    setStarting({ id: s.id, mode });
+    try {
+      if (await act(s, () => api.server(s.id).daemonStart(mode))) onConnected(s);
+    } finally {
+      setStarting(null);
+    }
+  };
+
+  const showLog = async (s: ServerState) => {
+    await act(s, async () => {
+      const r = await api.server(s.id).daemonLog();
+      setLog({ server: s.name, text: r.log || "(empty)" });
+    });
   };
 
   const details = servers.filter((s) => s.connected && shown.includes(s.id));
@@ -93,8 +141,8 @@ export function ServerDatabase({ servers, shown, onChanged, onConnected, onFaile
         )}
         {servers.length === 0 ? (
           <p className="muted">
-            No servers saved yet. Add a TRex server with a name you will recognise; it is kept
-            for everyone using this GUI.
+            No servers saved yet. Add a TRex server with a name you will recognise; it is kept for
+            everyone using this GUI.
           </p>
         ) : (
           <div className="table-wrap">
@@ -105,6 +153,7 @@ export function ServerDatabase({ servers, shown, onChanged, onConnected, onFaile
                   <th>Address</th>
                   <th>User</th>
                   <th>Last connected</th>
+                  <th>TRex</th>
                   <th>Status</th>
                   <th>
                     <span className="sr-only">Actions</span>
@@ -123,9 +172,29 @@ export function ServerDatabase({ servers, shown, onChanged, onConnected, onFaile
                     </td>
                     <td>{s.username}</td>
                     <td
-                      title={s.last_connected_at ? new Date(s.last_connected_at * 1000).toLocaleString() : ""}
+                      title={
+                        s.last_connected_at
+                          ? new Date(s.last_connected_at * 1000).toLocaleString()
+                          : ""
+                      }
                     >
                       {formatWhen(s.last_connected_at)}
+                    </td>
+                    <td
+                      data-testid={`trex-state-${s.name}`}
+                      title={s.daemon_status?.message ?? undefined}
+                    >
+                      <span
+                        className={
+                          s.daemon_status?.running
+                            ? "status-ok"
+                            : s.daemon && s.daemon_status && !s.daemon_status.reachable
+                              ? "warn-text"
+                              : "muted"
+                        }
+                      >
+                        {trexStateText(s)}
+                      </span>
                     </td>
                     <td>
                       {s.connected ? (
@@ -135,6 +204,37 @@ export function ServerDatabase({ servers, shown, onChanged, onConnected, onFaile
                       )}
                     </td>
                     <td className="row end">
+                      {s.daemon &&
+                        s.daemon_status?.reachable &&
+                        !s.daemon_status.running &&
+                        [s.daemon.mode, ...MODES.filter((m) => m !== s.daemon!.mode)].map((m) => (
+                          <button
+                            key={m}
+                            type="button"
+                            className={m === s.daemon!.mode ? "primary" : undefined}
+                            disabled={busy === s.id}
+                            onClick={() => start(s, m)}
+                          >
+                            {starting?.id === s.id && starting.mode === m
+                              ? `Starting ${m}…`
+                              : `Start ${m}`}
+                          </button>
+                        ))}
+                      {s.daemon && s.daemon_status?.running && (
+                        <button
+                          type="button"
+                          className="danger-outline"
+                          disabled={busy === s.id}
+                          onClick={() => setStopping(s)}
+                        >
+                          Stop TRex
+                        </button>
+                      )}
+                      {s.daemon && s.daemon_status?.reachable && (
+                        <button type="button" disabled={busy === s.id} onClick={() => showLog(s)}>
+                          TRex log
+                        </button>
+                      )}
                       {s.connected ? (
                         <button
                           type="button"
@@ -146,7 +246,7 @@ export function ServerDatabase({ servers, shown, onChanged, onConnected, onFaile
                       ) : (
                         <button
                           type="button"
-                          className="primary"
+                          className={s.daemon && !s.daemon_status?.running ? undefined : "primary"}
                           disabled={busy === s.id}
                           onClick={() => connect(s)}
                         >
@@ -223,6 +323,45 @@ export function ServerDatabase({ servers, shown, onChanged, onConnected, onFaile
           </dl>
         </section>
       ))}
+
+      {stopping && (
+        <ConfirmDialog
+          title={`Stop TRex on "${stopping.name}"?`}
+          confirmLabel="Stop TRex"
+          onCancel={() => setStopping(null)}
+          onConfirm={async () => {
+            const s = stopping;
+            setStopping(null);
+            await act(s, () => api.server(s.id).daemonStop());
+          }}
+        >
+          <p>
+            TRex is shut down on the host: all traffic stops and every session ends, also those of
+            other users or tools. This GUI disconnects first.
+          </p>
+        </ConfirmDialog>
+      )}
+
+      {log && (
+        <div className="overlay">
+          <div
+            className="dialog dialog-wide"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`TRex log ${log.server}`}
+          >
+            <h3>TRex log · {log.server}</h3>
+            <pre className="log-text" tabIndex={0}>
+              {log.text}
+            </pre>
+            <div className="row end">
+              <button type="button" onClick={() => setLog(null)}>
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {deleting && (
         <ConfirmDialog

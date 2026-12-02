@@ -18,6 +18,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from .adapter.daemon import DaemonSettings
 from .adapter.errors import NameConflictError, PortGroupError, ServerNotFoundError
 from .adapter.models import ConnectionConfig
 
@@ -130,6 +131,8 @@ class ServerEntryIn(BaseModel):
     async_port: int = Field(4500, ge=1, le=65535)
     username: str = Field("trex-gui", min_length=1, max_length=64)
     sync_timeout: float | None = Field(None, gt=0, le=600)
+    # start/stop TRex through trex_daemon_server on the TRex host (#30); None = not managed
+    daemon: DaemonSettings | None = None
 
     @field_validator("name", "host", "username")
     @classmethod
@@ -236,7 +239,8 @@ class ServerStore:
             if old is None:
                 raise ServerNotFoundError(f"no saved server with id {server_id!r}")
             self._check_name(data.name, own_id=server_id)
-            entry = old.model_copy(update=data.model_dump())
+            # validate again: model_copy(update=...) would keep nested models as dicts
+            entry = ServerEntry.model_validate({**old.model_dump(), **data.model_dump()})
             self._entries[server_id] = entry
             self._save()
             return entry

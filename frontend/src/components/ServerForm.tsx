@@ -1,7 +1,7 @@
 // Add or edit a saved TRex server (#18). Every entry has a human name for easy reference.
 import { useState, type FormEvent } from "react";
 
-import type { ServerEntryIn } from "../api/types";
+import type { DaemonSettings, ServerEntryIn, TrexMode } from "../api/types";
 import { explainError, type Explained } from "../lib/errors";
 import { ErrorBanner } from "./ErrorBanner";
 
@@ -12,6 +12,17 @@ export const EMPTY_ENTRY: ServerEntryIn = {
   async_port: 4500,
   username: "trex-gui",
   sync_timeout: null,
+  daemon: null,
+};
+
+/** Defaults when "TRex daemon" is ticked (#30). */
+export const DEFAULT_DAEMON: DaemonSettings = {
+  port: 8090,
+  mode: "STL",
+  cfg: null,
+  cores: null,
+  software: false,
+  extra_args: "",
 };
 
 interface Props {
@@ -23,11 +34,16 @@ interface Props {
 
 export function ServerForm({ initial = EMPTY_ENTRY, submitLabel, onSubmit, onCancel }: Props) {
   const [e, setE] = useState<ServerEntryIn>(initial);
-  const [timeout, setTimeoutText] = useState(initial.sync_timeout ? String(initial.sync_timeout) : "");
+  const [timeout, setTimeoutText] = useState(
+    initial.sync_timeout ? String(initial.sync_timeout) : "",
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Explained | null>(null);
   const set = <K extends keyof ServerEntryIn>(k: K, v: ServerEntryIn[K]) =>
     setE((cur) => ({ ...cur, [k]: v }));
+  const d = e.daemon ?? null;
+  const setD = <K extends keyof DaemonSettings>(k: K, v: DaemonSettings[K]) =>
+    setE((cur) => ({ ...cur, daemon: { ...(cur.daemon ?? DEFAULT_DAEMON), [k]: v } }));
 
   async function submit(ev: FormEvent) {
     ev.preventDefault();
@@ -107,6 +123,87 @@ export function ServerForm({ initial = EMPTY_ENTRY, submitLabel, onSubmit, onCan
         </label>
       </div>
       <p className="muted small">Leave the name empty to use the host as name.</p>
+      <fieldset className="group">
+        <legend>Start and stop TRex from this GUI</legend>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={d !== null}
+            onChange={(x) => set("daemon", x.target.checked ? { ...DEFAULT_DAEMON } : null)}
+          />
+          TRex daemon runs on this host (trex_daemon_server)
+        </label>
+        {d && (
+          <>
+            <div className="form-grid">
+              <label>
+                Daemon port
+                <input
+                  type="number"
+                  min={1}
+                  max={65535}
+                  required
+                  value={d.port}
+                  onChange={(x) => setD("port", Number(x.target.value))}
+                />
+              </label>
+              <label>
+                Default mode
+                <select value={d.mode} onChange={(x) => setD("mode", x.target.value as TrexMode)}>
+                  <option value="STL">Stateless (STL)</option>
+                  <option value="ASTF">Advanced Stateful (ASTF)</option>
+                </select>
+              </label>
+              <label>
+                Config file
+                <input
+                  value={d.cfg ?? ""}
+                  placeholder="/etc/trex_cfg.yaml"
+                  spellCheck={false}
+                  onChange={(x) =>
+                    setD("cfg", x.target.value.trim() === "" ? null : x.target.value)
+                  }
+                />
+              </label>
+              <label>
+                Cores (-c)
+                <input
+                  type="number"
+                  min={1}
+                  max={128}
+                  value={d.cores ?? ""}
+                  placeholder="TRex default"
+                  onChange={(x) =>
+                    setD("cores", x.target.value === "" ? null : Number(x.target.value))
+                  }
+                />
+              </label>
+              <label className="span-2">
+                More TRex arguments
+                <input
+                  value={d.extra_args}
+                  placeholder="e.g. --vlan"
+                  spellCheck={false}
+                  onChange={(x) => setD("extra_args", x.target.value)}
+                />
+              </label>
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={d.software}
+                  onChange={(x) => setD("software", x.target.checked)}
+                />
+                Software mode (--software, any NIC)
+              </label>
+            </div>
+            <p className="muted small">
+              The daemon starts <code>t-rex-64 -i</code> with these options (plus{" "}
+              <code>--astf</code> in ASTF mode). Install it on the TRex host as described in the
+              README.
+            </p>
+          </>
+        )}
+      </fieldset>
       <div className="row">
         <button type="submit" className="primary" disabled={busy}>
           {submitLabel}

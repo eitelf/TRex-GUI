@@ -20,6 +20,8 @@ export interface ServerEntryIn {
   async_port: number;
   username: string;
   sync_timeout: number | null;
+  /** start/stop TRex through trex_daemon_server on the host (#30); null = not managed */
+  daemon?: DaemonSettings | null;
 }
 
 /** A saved server plus its live connection state (GET /api/servers). */
@@ -36,9 +38,12 @@ export interface ServerState {
   connected: boolean;
   info: ServerInfo | null;
   port_groups: PortGroup[] | null; // null = TRex's default pairs
+  /** last known state of TRex on the host, from its daemon (#30) */
+  daemon_status: DaemonStatus | null;
   /** per-port name and LLDP/CDP switch (#25, #26); ports with defaults are absent */
   port_settings: Record<string, PortSettings>;
   effective_port_groups: PortGroup[];
+  daemon?: DaemonSettings | null;
 }
 
 export interface PortSettings {
@@ -149,6 +154,8 @@ export type ErrorCode =
   | "name_conflict"
   | "invalid_port_group"
   | "server_mode"
+  | "daemon_unreachable"
+  | "daemon_error"
   | "client_not_found"
   | "timeout"
   | "api_version_mismatch"
@@ -285,4 +292,27 @@ export interface AstfStats {
   client: AstfSide;
   server: AstfSide;
   latency: AstfLatency[];
+}
+
+// --- TRex daemon (#30) --------------------------------------------------------------------
+export type TrexMode = "STL" | "ASTF";
+
+export interface DaemonSettings {
+  port: number;
+  mode: TrexMode;
+  cfg: string | null;
+  cores: number | null;
+  software: boolean;
+  extra_args: string;
+}
+
+export interface DaemonStatus {
+  reachable: boolean;
+  running: boolean;
+  mode: TrexMode | null;
+  state: string | null;
+  message: string | null;
+  version: string | null;
+  command: string | null;
+  checked_at: number;
 }

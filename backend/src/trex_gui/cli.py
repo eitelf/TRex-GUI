@@ -13,10 +13,12 @@ import threading
 import webbrowser
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 from urllib.parse import quote
 
 from . import __version__
 from .adapter import FakeAstfAdapter, FakeTrexAdapter, TrexAdapter
+from .adapter.daemon import DaemonSettings
 from .profiles import default_sources
 from .servers import ServerEntryIn
 from .service.api import BridgeSettings, create_app, is_loopback
@@ -118,8 +120,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--seed-server",
         action="append",
         default=[x for x in (_env("TREX_GUI_SEED_SERVERS", "") or "").split(";") if x.strip()],
-        help="NAME=HOST[:RPC[:ASYNC]] added to the server database when no entry has that "
-        "name (repeatable) [TREX_GUI_SEED_SERVERS, ';' separated]",
+        help="NAME=HOST[:RPC[:ASYNC]][|daemon=PORT,mode=STL|ASTF,cfg=PATH,cores=N,software] "
+        "added to the server database when no entry has that name (repeatable) "
+        "[TREX_GUI_SEED_SERVERS, ';' separated]",
     )
     p.add_argument(
         "--demo",
@@ -170,8 +173,34 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return a
 
 
+def parse_daemon(text: str) -> DaemonSettings:
+    """'daemon=8090,mode=STL,cfg=/etc/trex_cfg.yaml,cores=1,software' -> DaemonSettings."""
+    values: dict[str, object] = {}
+    for part in [p.strip() for p in text.split(",") if p.strip()]:
+        key, _, val = part.partition("=")
+        key = key.strip()
+        if key == "daemon":
+            if val:
+                values["port"] = int(val)
+        elif key == "software":
+            values["software"] = val.lower() not in ("0", "false", "no")
+        elif key in ("mode", "cfg", "cores", "extra_args"):
+            values[key] = val.upper() if key == "mode" else val
+        else:
+            raise ValueError(f"unknown daemon option {key!r}")
+    return DaemonSettings.model_validate(values)
+
+
 def parse_seed(text: str) -> ServerEntryIn:
-    """'Lab A=10.0.0.5:4501:4500' -> server entry (ports optional)."""
+    """'Lab A=10.0.0.5:4501:4500' -> server entry (ports optional). With a TRex daemon (#30):
+    'Lab A=10.0.0.5|daemon=8090,mode=STL,cfg=/etc/trex_cfg.yaml,cores=1,software'."""
+    text, _, daemon_text = text.partition("|")
+    daemon = None
+    if daemon_text.strip():
+        try:
+            daemon = parse_daemon(daemon_text)
+        except (ValueError, TypeError) as e:
+            sys.exit(f"--seed-server daemon part is invalid ({e}): {daemon_text!r}")
     name, sep, addr = text.partition("=")
     if not sep or not name.strip() or not addr.strip():
         sys.exit(f"--seed-server must look like NAME=HOST[:RPC[:ASYNC]], got {text!r}")
@@ -181,7 +210,9 @@ def parse_seed(text: str) -> ServerEntryIn:
         asyn = int(ports[1]) if len(ports) > 1 else rpc - 1
     except ValueError:
         sys.exit(f"--seed-server ports must be numbers: {text!r}")
-    return ServerEntryIn(name=name.strip(), host=host, sync_port=rpc, async_port=asyn)
+    return ServerEntryIn(
+        name=name.strip(), host=host, sync_port=rpc, async_port=asyn, daemon=daemon
+    )
 
 
 def build_settings(args: argparse.Namespace) -> BridgeSettings:
@@ -189,7 +220,9 @@ def build_settings(args: argparse.Namespace) -> BridgeSettings:
     seed = [parse_seed(x) for x in args.seed_server]
     if args.demo and not seed:  # something to click on in demo mode (#18, #8)
         seed = [
-            ServerEntryIn(name="Demo TRex (simulated)", host="demo.trex.local"),
+            ServerEntryIn(
+                name="Demo TRex (simulated)", host="demo.trex.local", daemon=DaemonSettings()
+            ),
             ServerEntryIn(name="Demo TRex ASTF (simulated)", host="demo-astf.trex.local"),
         ]
     return BridgeSettings(
@@ -212,6 +245,17 @@ def adapter_factory(args: argparse.Namespace) -> Callable[[], TrexAdapter]:
         return STLAdapter(client_path=args.client_path)
 
     return real
+
+
+def daemon_factory(args: argparse.Namespace) -> Callable[[str, DaemonSettings, str], Any]:
+    """trex_daemon_server clients (#30): simulated in demo mode, else TRex's own CTRexClient."""
+    if args.demo:
+        from .adapter.fake import FakeDaemon
+
+        return lambda host, settings, user: FakeDaemon(host, settings, user)
+    from .adapter.daemon import OfficialDaemon
+
+    return lambda host, settings, user: OfficialDaemon(host, settings, user, args.client_path)
 
 
 def mode_factories(args: argparse.Namespace) -> dict[str, Callable[[], TrexAdapter]]:
@@ -318,7 +362,7 @@ def main(argv: list[str] | None = None) -> None:
 
     args = parse_args(argv)
     settings = build_settings(args)
-    app = create_app(adapter_factory(args), settings, mode_factories(args))
+    app = create_app(adapter_factory(args), settings, mode_factories(args), daemon_factory(args))
     shown = _display_host(args.host)
 
     tls: tuple[Path, Path, bool] | None = None

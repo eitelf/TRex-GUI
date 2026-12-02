@@ -25,7 +25,6 @@ import trex_test_server as tts  # noqa: E402  (same folder: TRex base image buil
 ROOT = Path(__file__).resolve().parents[1]
 DEMO = ROOT / "docker" / "demo"
 CONTAINER = "TRex-Demo"
-ASTF_CONTAINER = "TRex-Demo-ASTF"  # second TRex, ASTF mode (#8)
 
 
 def env_value(name: str, default: str) -> str:
@@ -111,7 +110,7 @@ def cmd_up(a: argparse.Namespace) -> None:
     tts.ensure_amd64_emulation()
     ensure_base_image(force=a.rebuild_base)
     warn_port_conflicts()
-    compose("up", "-d", "--build")
+    compose("up", "-d", "--build", "--remove-orphans")  # e.g. TRex-Demo-ASTF (gone, #30)
     print("Waiting for TRex and the GUI (about 1 minute under x86 emulation)...")
     wait_healthy(a.timeout)
     cmd_status(a)
@@ -133,10 +132,10 @@ def cmd_status(_: argparse.Namespace) -> None:
             "Profiles: /opt/trex/stl/*.py and /opt/trex/astf/*.py (TRex examples), /profiles/ "
             f"(your folder {env_value('TREX_DEMO_PROFILES', './profiles')} in docker/demo)"
         )
-    astf = tts.docker(
-        "inspect", "-f", "{{.State.Status}}", ASTF_CONTAINER, check=False, capture=True
-    ).stdout.strip()
-    print(f"{ASTF_CONTAINER} (TRex in ASTF mode, #8): {astf or 'not created'}")
+    print(
+        "TRex starts and stops from the GUI (Server page) through trex_daemon_server, "
+        f"127.0.0.1:{env_value('TREX_DEMO_DAEMON_PORT', '8090')} (#30)"
+    )
 
 
 def cmd_logs(a: argparse.Namespace) -> None:

@@ -52,6 +52,14 @@ const EXPLAIN: Partial<Record<ApiError["code"], { title: string; hint: string }>
     title: "Unauthorized",
     hint: "The bridge requires an API token.",
   },
+  daemon_unreachable: {
+    title: "TRex daemon not reachable",
+    hint: "Start trex_daemon_server on the TRex host (see README) and check the daemon port in the server entry.",
+  },
+  daemon_error: {
+    title: "The TRex daemon reported an error",
+    hint: "Open the TRex log for details (e.g. a wrong config file or not enough hugepages).",
+  },
   server_mode: {
     title: "Server runs another TRex mode",
     hint: "This GUI supports Stateless (STL) and Advanced Stateful (ASTF) servers; the bridge picks the mode on connect.",

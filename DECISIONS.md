@@ -609,3 +609,44 @@ Status values: `Accepted` · `Proposed` (awaiting user confirmation) · `Superse
 - **Rejected:** per-port service mode on ASTF (not possible, the server switches all
   ports); a longer test wait instead of fresh links (the replay can drop frames for
   minutes).
+
+## D-027 — Start/stop TRex and choose STL or ASTF through TRex's daemon (#30)
+- **Date:** 2026-12-02 · **Status:** Accepted (user: daemon over SSH; one switchable demo TRex)
+- **Mechanism:** TRex's official `trex_daemon_server` runs on the TRex host (JSON-RPC, port
+  8090, part of every release). The bridge talks to it with the release's own client,
+  `trex_stf_lib.trex_client.CTRexClient`, loaded from TREX_CLIENT_PATH (`stf/` next to
+  `interactive/`; export and fetch scripts include it). It uses:
+  - `start_stateless(**options)` to start `t-rex-64 -i --iom 0 <options> --no-key`
+    (`start_astf` = `astf=True`);
+  - `force_kill(confirm=False)` to stop;
+  - `get_running_status`, `get_trex_cmds`, `get_trex_version` and `get_trex_log`.
+  Nothing else runs on the host, and the GUI stores no credentials (D-001: API only).
+- **State:** `is_running()` sometimes answers False for interactive TRex on v3.08, so
+  running = the daemon's state is Running/Starting or a TRex process exists. The mode
+  comes from the running command line (`--astf`).
+- **Per entry:** optional `daemon` settings: port, default mode, `--cfg`, `-c`,
+  `--software`, more arguments. The daemon runs as root, so `cfg` and the arguments allow
+  only `[A-Za-z0-9_=.,:/@+ -]` and no `..`. The daemon also splits the command without a
+  shell. The bridge keeps each managed server's last status (`daemon_status` in the
+  server list), refreshes it every 5 s while a browser is open, and on every action.
+- **API:** `GET /api/servers/{id}/daemon` (state), `POST .../daemon/start` `{mode, connect}`
+  (default: the entry's mode, then connect with retries for up to 30 s, since TRex answers
+  RPC a moment after the daemon says running), `POST .../daemon/stop` (this GUI
+  disconnects first, then TRex is stopped for everyone), `GET .../daemon/log`. Errors:
+  `daemon_unreachable`, `daemon_error` (e.g. "already running"). Start/stop go to the
+  event log.
+- **UI:** the server form has a *TRex daemon* section. The server list has a *TRex*
+  column, *Start STL* / *Start ASTF* (the entry's default first), *Stop TRex* (confirmed)
+  and *TRex log*.
+- **Store fix:** `ServerStore.update` validates the merged entry again. `model_copy(update=)`
+  had left nested settings as plain dicts.
+- **Demo:** TRex-Demo runs the daemon and the GUI; TRex starts in STL or ASTF from the GUI
+  (4-port config, software mode, 1 core). The separate TRex-Demo-ASTF container (D-025) is
+  gone. Seed entries can carry daemon settings (`NAME=HOST|daemon=8090,mode=STL,cfg=...,
+  cores=1,software`) and fill them into an existing entry of that name.
+- **Tests:** CI runs a daemon container (`trex_test_server.py start --daemon`) with TRex
+  stopped. Integration and e2e: saved while stopped, connect fails, Start STL -> connected
+  STL, Stop, Start ASTF -> connected ASTF, log, Stop. The simulated `FakeDaemon` covers the
+  API and demo mode.
+- **Rejected:** SSH from the GUI (credentials on the GUI server, CLI control); an own agent
+  on the TRex host (the release already has one).

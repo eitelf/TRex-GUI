@@ -1,6 +1,8 @@
 // Thin typed client for the local bridge API. The UI never talks to TRex directly (D-002).
 // Since #18 every TRex call is scoped to a saved server: /api/servers/{id}/...
 import type {
+  DaemonStatus,
+  TrexMode,
   AstfStartRequest,
   AstfStats,
   ErrorCode,
@@ -70,6 +72,12 @@ export function serverApi(id: string) {
   const b = `/servers/${encodeURIComponent(id)}`;
   return {
     connect: () => post<ServerInfo>(`${b}/connect`),
+    // TRex daemon (#30): TRex itself may be down
+    daemonStatus: () => request<DaemonStatus>("GET", `${b}/daemon`),
+    daemonStart: (mode?: TrexMode, connect = true) =>
+      post<ServerState>(`${b}/daemon/start`, { mode: mode ?? null, connect }),
+    daemonStop: () => post<ServerState>(`${b}/daemon/stop`),
+    daemonLog: () => request<{ log: string }>("GET", `${b}/daemon/log`),
     disconnect: () => post(`${b}/disconnect`),
 
     ports: () => request<PortInfo[]>("GET", `${b}/ports`),

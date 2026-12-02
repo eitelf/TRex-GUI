@@ -28,8 +28,8 @@ ENV TREX_GUI_STATIC=/opt/trex-gui/ui \
     TREX_GUI_DATA_DIR=/var/lib/trex-gui \
     TREX_GUI_HOST=0.0.0.0 \
     TREX_GUI_NO_BROWSER=1
-# 80/443: GUI, 4501: TRex JSON-RPC, 4500: TRex async publisher
-EXPOSE 80 443 4500 4501
+# 80/443: GUI, 4501: TRex JSON-RPC, 4500: TRex async publisher, 8090: trex_daemon_server
+EXPOSE 80 443 4500 4501 8090
 HEALTHCHECK --interval=30s --timeout=10s --start-period=180s --retries=3 \
-  CMD python3 -c "import socket; [socket.create_connection(('127.0.0.1', p), 5).close() for p in (4501, 80)]"
+  CMD python3 -c "import socket; [socket.create_connection(('127.0.0.1', p), 5).close() for p in (8090, 80)]"
 ENTRYPOINT ["/demo-entrypoint.sh"]
