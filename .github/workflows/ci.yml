@@ -175,6 +175,10 @@ jobs:
           sudo ip link set ptpm up && sudo ip link set ptps up
           # configs under /etc/linuxptp: newer Ubuntu confines ptp4l with AppArmor
           sudo mkdir -p /etc/linuxptp
+          # two ptp4l on one host need extra socket names: show the profile's socket rules,
+          # then unload it for this test
+          sudo grep -rn "run" /etc/apparmor.d/*ptp4l* 2>/dev/null || true
+          for f in /etc/apparmor.d/*ptp4l*; do [ -f "$f" ] && sudo apparmor_parser -R "$f" || true; done
           printf '%s\n' '[global]' 'priority1 10' 'uds_address /var/run/ptp4l_m' 'uds_ro_address /var/run/ptp4l_mro' | sudo tee /etc/linuxptp/ci-master.cfg
           printf '%s\n' '[global]' 'slaveOnly 1' | sudo tee /etc/linuxptp/ci-slave.cfg
           sudo sh -c 'ptp4l -2 -S -i ptpm -f /etc/linuxptp/ci-master.cfg -m > /tmp/ptp-master.log 2>&1 &'
@@ -182,7 +186,7 @@ jobs:
           for i in $(seq 30); do [ -S /var/run/ptp4l_mro ] && [ -S /var/run/ptp4lro ] && break; sleep 1; done
           sleep 15
           ls -l /var/run/ptp4l* || true
-          tail -5 /tmp/ptp-master.log /tmp/ptp-slave.log
+          tail -n 5 /tmp/ptp-master.log /tmp/ptp-slave.log
       - name: Query ptp4l as a normal user (read-only sockets)
         working-directory: backend
         env:
