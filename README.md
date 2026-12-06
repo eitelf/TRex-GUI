@@ -197,6 +197,10 @@ server the Traffic Profile page shows one *ASTF* card for the whole server. You:
   duration, a latency rate and the *no close* / IPv6 options;
 - change the rate while it runs, then stop and clear the profile.
 
+ASTF works on the whole server: TRex acquires and releases all ports together, so on an ASTF
+server the port table has no checkboxes. Use *Acquire all*, *Force acquire all…* and
+*Release all* (D-033).
+
 There is no pause in ASTF. TRex runs the client side of every flow on the even ports and
 the server side on the odd ports. Telemetry adds *Flows (ASTF)* (client vs server
 connections, active flows, bytes, errors and drops) and *Latency (ASTF)* (D-025).
@@ -416,6 +420,28 @@ sudo systemctl daemon-reload && sudo systemctl enable --now trex-daemon
 Open port 8090 only to the GUI server. The daemon has no authentication, like TRex's own
 RPC ports. In the GUI, edit the server entry and tick *TRex daemon runs on this host*. The
 GUI only sends start options that consist of letters, digits and `_ = . , : / @ + -`.
+
+## Time reference (NTP/PTP)
+
+Every time in the logs and reports comes from the GUI server's clock. To match them with the
+logs of switches and DUTs, set a reference on the **Server** page under *Time reference*
+(D-036):
+
+- **NTP server:** the GUI queries it every minute (and at the start and end of each
+  recording), measures how far its own clock is off, and shows reference times. The
+  Logs page says *Time (NTP)*, and reports state the offset and list events with a
+  millisecond clock. Firewalls must let UDP 123 through from the GUI server.
+- **PTP:** let linuxptp keep the GUI host's clock in PTP time, and the GUI reports ptp4l's
+  state (grandmaster, port state, offset to the master). For example:
+
+  ```bash
+  sudo apt install linuxptp
+  sudo ptp4l -i eth0 -2 -s &           # follow the grandmaster (hardware timestamping)
+  sudo phc2sys -s eth0 -c CLOCK_REALTIME -w &   # system clock follows the NIC clock
+  ```
+
+  The GUI reads ptp4l's read-only management socket `/var/run/ptp4lro` (linuxptp 3.1+),
+  which needs no root. Set the PTP domain if it is not 0.
 
 ## Contributing
 

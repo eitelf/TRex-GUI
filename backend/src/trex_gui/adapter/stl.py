@@ -220,6 +220,19 @@ def map_port_info(
     )
 
 
+def event_time(ts: object, now: float) -> float:
+    """When a TRex event happened (#38). The client keeps the receive time as local
+    "YYYY-mm-dd HH:MM:SS" only; an event fetched later than that second is dated to the end
+    of its second instead of the fetch time, so it lands in the right recording window."""
+    try:
+        second = time.mktime(time.strptime(str(ts), "%Y-%m-%d %H:%M:%S"))
+    except (ValueError, OverflowError):
+        return now
+    if second > now:  # clock oddities: never in the future
+        return now
+    return min(now, second + 0.999)
+
+
 def map_event(ev: Any) -> Event:
     ev_type = str(getattr(ev, "ev_type", "info")).lower()
     severity = (
@@ -230,7 +243,7 @@ def map_event(ev: Any) -> Event:
         else EventSeverity.INFO
     )
     return Event(
-        timestamp=time.time(),
+        timestamp=event_time(getattr(ev, "ts", None), time.time()),
         severity=severity,
         source=str(getattr(ev, "origin", "server")),
         message=str(getattr(ev, "msg", ev)),

@@ -39,6 +39,7 @@ from reportlab.platypus import (
 from reportlab.platypus.tableofcontents import TableOfContents
 
 from .. import __version__
+from ..adapter.models import Event
 from .analysis import OUTAGE_RATIO
 from .model import Analysis, Recording
 
@@ -72,6 +73,11 @@ INK, MUTED, GRID, BAND = "#1f2328", "#59636e", "#e3e6ea", "#eef0f3"
 COVER, ACCENT, TILE, HEAD, ZEBRA = "#14202e", "#2a78d6", "#f3f6fa", "#e9eef5", "#f8fafc"
 # status (reserved, never a series; always with words): good / critical
 GOOD, CRITICAL = "#0aac23", "#dc3c3d"
+
+
+def events_in_window(rec: Recording, t0: float, t1: float) -> list[Event]:
+    """Only the events that happened while recording (#38)."""
+    return [e for e in rec.events if t0 <= e.timestamp <= t1]
 
 
 def counter_rate(rec: Recording, port: int, field: str) -> list[tuple[float, float]]:
@@ -146,6 +152,41 @@ def _local(t: float) -> datetime:
         return datetime.fromtimestamp(t).astimezone()
     except (OSError, OverflowError, ValueError):  # e.g. tiny test timestamps on Windows
         return datetime.fromtimestamp(t, tz=timezone.utc)
+
+
+def clock_reference(rec: Recording) -> tuple[float, str]:
+    """(seconds to add to a GUI time to get reference time, text for the report) (#39)."""
+    ok = [x for x in rec.timeref if x.ok]
+    if not rec.timeref:
+        return 0.0, "none set: times are the GUI server's clock"
+    if not ok:
+        last = rec.timeref[-1]
+        return 0.0, f"{last.source.upper()} not available ({last.message}): GUI server clock"
+    offsets = sorted(x.offset_ms for x in ok)
+    off_ms = offsets[len(offsets) // 2]  # median of the measurements
+    first = ok[0]
+    n = f"measured {len(ok)}x" + (
+        f", {len(rec.timeref) - len(ok)} failed" if len(ok) < len(rec.timeref) else ""
+    )
+    if first.source == "ptp":
+        worst = max(abs(x.ptp_master_offset_ns or 0) for x in ok)
+        state = first.ptp_port_state or "?"
+        return 0.0, (
+            f"{first.reference}, port {state}, offset to master up to {worst:,} ns ({n}); "
+            "the GUI server's clock follows PTP"
+        )
+    unc = max((x.uncertainty_ms or 0) for x in ok)
+    spread = offsets[-1] - offsets[0]
+    return off_ms / 1000, (
+        f"{first.reference}: GUI server clock offset {off_ms:+.1f} ms "
+        f"(±{unc:.1f} ms, drift {spread:.1f} ms; {n}). Times are reference times"
+    )
+
+
+def fmt_clock(t: float) -> str:
+    """Wall clock with milliseconds, for matching against other logs (#39)."""
+    d = _local(t)
+    return d.strftime("%H:%M:%S.") + f"{d.microsecond // 1000:03d}"
 
 
 def fmt_abs(t: float) -> str:
@@ -460,6 +501,7 @@ def render(rec: Recording, a: Analysis) -> bytes:
     )
     out: list[object] = []
     numbers = iter(range(1, 100))
+    clk, clk_text = clock_reference(rec)  # NTP/PTP (#39)
 
     def section(title: str) -> None:
         out.append(PageBreak())
@@ -553,7 +595,8 @@ def render(rec: Recording, a: Analysis) -> bytes:
             )
             or "—",
         ],
-        ["Recorded", f"{fmt_abs(t0)} – {_local(t1).strftime('%H:%M:%S')}"],
+        ["Recorded", f"{fmt_abs(t0 + clk)} – {_local(t1 + clk).strftime('%H:%M:%S')}"],
+        ["Time reference", clk_text],
         ["Duration / samples", f"{a.duration_s:.0f} s / {a.samples}"],
         ["Directions measured", str(len(a.directions))],
         ["User", rec.setup.username],
@@ -907,13 +950,37 @@ def render(rec: Recording, a: Analysis) -> bytes:
 
     # events
     section("Events")
-    if rec.events:
-        rows = [["Time", "Severity", "Source", "Message"]]
-        for e in rec.events[-300:]:
-            rows.append([fmt_rel(e.timestamp, t0), e.severity.value, e.source, e.message])
-        if len(rec.events) > 300:
-            out.append(Paragraph(f"Last 300 of {len(rec.events)} events.", st["muted"]))
-        out.append(_table(rows, [W * 0.1, W * 0.1, W * 0.1, W * 0.7]))
+    events = events_in_window(rec, t0, t1)
+    if events:
+        rows = [["Time", "Clock", "Severity", "Source", "Message"]]
+        for e in events[-300:]:
+            rows.append(
+                [
+                    fmt_rel(e.timestamp, t0),
+                    fmt_clock(e.timestamp + clk),
+                    e.severity.value,
+                    e.source,
+                    e.message,
+                ]
+            )
+        if len(events) > 300:
+            out.append(Paragraph(f"Last 300 of {len(events)} events.", st["muted"]))
+        out.append(
+            Paragraph(
+                text(
+                    "Clock: when it happened, in "
+                    + (
+                        "reference time"
+                        if any(x.ok for x in rec.timeref)
+                        else "the GUI server's time"
+                    )
+                    + " with milliseconds, to match the logs of switches and DUTs."
+                ),
+                st["muted"],
+            )
+        )
+        out.append(Spacer(1, 4))
+        out.append(_table(rows, [W * 0.09, W * 0.13, W * 0.09, W * 0.09, W * 0.6]))
     else:
         out.append(Paragraph("No events.", st["muted"]))
 
@@ -923,7 +990,13 @@ def render(rec: Recording, a: Analysis) -> bytes:
         Paragraph(
             text(
                 METHOD.format(ratio=f"{OUTAGE_RATIO:.0%}")
-                + f"Report by TRex GUI {__version__}, generated {fmt_abs(t1)}."
+                + "Time reference: "
+                + clk_text
+                + ". NTP: the GUI server queries the NTP server (SNTP, best of 4) at the start, "
+                "every minute and at the end; the offset is added to the GUI server's times. "
+                "PTP: the GUI host's clock follows PTP (linuxptp); ptp4l's offset to the "
+                "master is the sync quality. "
+                + f"Report by TRex GUI {__version__}, generated {fmt_abs(t1 + clk)}."
             ),
             st["muted"],
         )
@@ -947,7 +1020,7 @@ def render(rec: Recording, a: Analysis) -> bytes:
         t.drawOn(canvas, x, y - h)
         y -= h + 4 * mm
         sub = Paragraph(
-            text(f"{rec.setup.server_name} · {fmt_abs(t0)} · {a.duration_s:.0f} s"),
+            text(f"{rec.setup.server_name} · {fmt_abs(t0 + clk)} · {a.duration_s:.0f} s"),
             st["cover_sub"],
         )
         _, h = sub.wrap(w, 20 * mm)

@@ -3,6 +3,8 @@
 import { vi } from "vitest";
 
 import type {
+  TimeRefInfo,
+  TimeRefStatus,
   ReportInfo,
   DaemonStatus,
   AstfSide,
@@ -123,6 +125,23 @@ export class FakeWebSocket {
   }
 }
 
+export function timeRefStatus(over: Partial<TimeRefStatus> = {}): TimeRefStatus {
+  return {
+    source: "ntp",
+    ok: true,
+    checked_at: 1_700_000_000,
+    reference: "NTP ntp.lab (stratum 2, ref 10.0.0.1)",
+    offset_ms: 12.5,
+    uncertainty_ms: 0.4,
+    stratum: 2,
+    ptp_master_offset_ns: null,
+    ptp_port_state: null,
+    ptp_grandmaster: null,
+    message: null,
+    ...over,
+  };
+}
+
 export function installFakeBridge(
   opts: { connected?: boolean; ports?: PortInfo[]; servers?: ServerState[] } = {},
 ) {
@@ -139,6 +158,10 @@ export function installFakeBridge(
     catalog: CATALOG as ProfileCatalog,
     astf: astfStats(),
     reports: [] as ReportInfo[],
+    timeref: {
+      settings: { source: "none", ntp_server: null, ptp_socket: "/var/run/ptp4lro", ptp_domain: 0 },
+      status: null,
+    } as TimeRefInfo,
   };
   const calls: Call[] = [];
   const handlers = new Map<string, Handler>();
@@ -256,6 +279,17 @@ export function installFakeBridge(
     },
     "GET /ports": (_b, id) => ({ json: (id && state.portsBy[id]) ?? state.ports }),
     "GET /events": () => ({ json: state.events }),
+    // time reference (#39): NTP answers with a +12.5 ms offset of the GUI clock
+    "GET /timeref": () => ({ json: state.timeref }),
+    "PUT /timeref": (body) => {
+      const settings = body as TimeRefInfo["settings"];
+      state.timeref = {
+        settings,
+        status: settings.source === "none" ? null : timeRefStatus({ source: settings.source }),
+      };
+      return { json: state.timeref };
+    },
+    "POST /timeref/check": () => ({ json: state.timeref }),
     "GET /astf/stats": () => ({ json: state.astf }),
     "GET /profiles": () => ({ json: state.catalog }),
     "POST /events/clear": () => {

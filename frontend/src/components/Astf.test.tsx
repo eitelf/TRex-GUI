@@ -122,6 +122,29 @@ describe("ASTF (#8)", () => {
     expect(card.getByRole("button", { name: "Start" })).toBeDisabled();
   });
 
+  it("ports: no single-port selection, all or none (#36)", async () => {
+    const bridge = await renderAstf([port(0, { owner: "other" }), port(1)]);
+    const panel = within(screen.getByRole("region", { name: "Ports" }));
+    expect(screen.getByTestId("astf-ports-note")).toHaveTextContent("all ports or none");
+    expect(panel.queryByRole("checkbox", { name: /Select/ })).not.toBeInTheDocument();
+    bridge.state.ports = [mine(0), mine(1)];
+    fireEvent.click(panel.getByRole("button", { name: "Force acquire all…" }));
+    const dialog = within(screen.getByRole("dialog"));
+    expect(screen.getByRole("dialog")).toHaveTextContent("Port 0 is owned by other");
+    fireEvent.click(dialog.getByRole("button", { name: "Force acquire" }));
+    await waitFor(() =>
+      expect(bridge.callsTo("POST", "/ports/acquire")[0]?.body).toEqual({
+        ports: [0, 1],
+        force: true,
+      }),
+    );
+    await waitFor(() => expect(panel.getByRole("button", { name: "Release all" })).toBeEnabled());
+    fireEvent.click(panel.getByRole("button", { name: "Release all" }));
+    await waitFor(() =>
+      expect(bridge.callsTo("POST", "/ports/release")[0]?.body).toEqual({ ports: [0, 1] }),
+    );
+  });
+
   it("updates the rate, stops and clears the profile", async () => {
     const tx = { state: "transmitting" as const };
     const bridge = await renderAstf([mine(0, tx), mine(1, tx)]);

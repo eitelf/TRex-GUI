@@ -195,3 +195,46 @@ def test_recording_starts_and_stops_a_loaded_astf_profile(tmp_path):
         rec = app.state.reports.recording(info["id"])
         assert rec.actions[0].text == "Started ASTF traffic (recording)"
         assert rec.actions[0].details == {"mult": 7.0, "latency_pps": 50}
+
+
+def test_events_before_the_start_stay_out_of_the_report(env):
+    """#38: TRex events waiting to be fetched when the recording starts belong to the log,
+    not to the report (they used to be stamped at fetch time and land inside)."""
+    c, app, sid, clock = env
+    clock[0] = time.time() + 5  # the fake dates it "now"; fetched only after the start
+    adapter = app.state.sessions.get(sid).adapter
+    adapter._emit("Port 0 was taken by you")
+    c.post(f"/api/servers/{sid}/recording", json={"title": "window", "traffic": False})
+    tick(c, app, clock)
+    info = c.post(f"/api/servers/{sid}/recording/stop").json()
+    rec = app.state.reports.recording(info["id"])
+    assert all("taken" not in e.message for e in rec.events)
+    log = [e["message"] for e in c.get("/api/events").json()]
+    assert "Port 0 was taken by you" in log  # still in the event log
+
+
+def test_report_lists_only_events_inside_the_window():
+    from test_report_analysis import outage_recording
+
+    from trex_gui.adapter.models import Event
+    from trex_gui.reports.pdf import events_in_window
+
+    rec = outage_recording(0)
+    t0, t1 = rec.started_at, rec.samples[-1].t
+    rec.events = [
+        Event(timestamp=t, message=m)
+        for t, m in ((t0 - 1, "before"), (t0 + 1, "inside"), (t1 + 1, "after"))
+    ]
+    assert [e.message for e in events_in_window(rec, t0, t1)] == ["inside"]
+
+
+def test_trex_event_time():
+    from trex_gui.adapter.stl import event_time
+
+    sec = time.mktime(time.strptime("2026-12-06 10:00:05", "%Y-%m-%d %H:%M:%S"))
+    # fetched within its second: the fetch time
+    assert event_time("2026-12-06 10:00:05", sec + 0.3) == sec + 0.3
+    # fetched later: the end of its second, not the fetch time
+    assert event_time("2026-12-06 10:00:05", sec + 40) == pytest.approx(sec + 0.999)
+    assert event_time("garbage", 123.0) == 123.0
+    assert event_time("2026-12-06 10:00:05", sec - 10) == sec - 10  # never in the future

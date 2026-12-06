@@ -9,6 +9,8 @@ import type {
   AstfStats,
   ErrorCode,
   ImportResult,
+  TimeRefInfo,
+  TimeRefSettings,
   PgidStats,
   PortGroup,
   PortInfo,
@@ -121,6 +123,10 @@ export const api = {
   createServer: (entry: ServerEntryIn) => post<ServerState>("/servers", entry),
   // server list as a file (#35): YAML or JSON out, either in (merged by name)
   serversExportUrl: (format: "yaml" | "json") => `/api/servers/export?format=${format}`,
+  // time reference for logs and reports (#39)
+  timeRef: () => request<TimeRefInfo>("GET", "/timeref"),
+  setTimeRef: (s: TimeRefSettings) => request<TimeRefInfo>("PUT", "/timeref", s),
+  checkTimeRef: () => post<TimeRefInfo>("/timeref/check"),
   importServers: (file: Blob) => post<ImportResult>("/servers/import", file),
   updateServer: (id: string, entry: ServerEntryIn) =>
     request<ServerState>("PUT", `/servers/${encodeURIComponent(id)}`, entry),

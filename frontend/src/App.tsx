@@ -12,6 +12,8 @@ import { PortsPanel } from "./components/PortsPanel";
 import { RecordControl } from "./components/RecordControl";
 import { ReportsPage } from "./components/ReportsPage";
 import { ServerDatabase } from "./components/ServerDatabase";
+import { TimeRefCard } from "./components/TimeRefCard";
+import { useTimeRef } from "./lib/timeRef";
 import {
   planStop,
   planStopAll,
@@ -74,6 +76,7 @@ export default function App() {
   const [theme, setTheme] = useState<ThemeChoice>(loadThemeChoice);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Explained | null>(null);
+  const [timeRef, reloadTimeRef] = useTimeRef(); // NTP/PTP reference (#39)
   const live = useLive();
 
   useEffect(() => {
@@ -327,6 +330,15 @@ export default function App() {
             }}
           />
         )}
+        {page === "server" && (
+          <TimeRefCard
+            info={timeRef}
+            onChanged={() => {
+              reloadTimeRef();
+              loadEventHistory();
+            }}
+          />
+        )}
         {page === "server" && connected.length > 0 && (
           <p className="muted">
             Next: acquire ports and start traffic on the{" "}
@@ -451,6 +463,7 @@ export default function App() {
             onClear={clearEvents}
             serverNames={serverNames}
             shownServers={shownIds}
+            clock={timeRef?.status}
           />
         )}
       </main>

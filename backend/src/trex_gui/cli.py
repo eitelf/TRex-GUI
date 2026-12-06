@@ -232,6 +232,7 @@ def build_settings(args: argparse.Namespace) -> BridgeSettings:
         profile_sources=default_sources(args.client_path, args.profile_dir),
         servers_file=data_dir / ("servers-demo.json" if args.demo else "servers.json"),
         reports_dir=data_dir / ("reports-demo" if args.demo else "reports"),  # (#31)
+        timeref_file=data_dir / "timeref.json",  # NTP/PTP reference (#39)
         seed_servers=seed,
     )
 

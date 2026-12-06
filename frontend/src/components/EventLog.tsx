@@ -2,8 +2,9 @@
 // severity/text filters and clear.
 import { useMemo, useState } from "react";
 
-import type { TrexEvent } from "../api/types";
+import type { TimeRefStatus, TrexEvent } from "../api/types";
 import { formatTime } from "../lib/format";
+import { clockOffset, formatOffset } from "../lib/timeRef";
 
 type Severity = TrexEvent["severity"];
 
@@ -28,6 +29,8 @@ interface Props {
   serverNames?: Record<string, string>;
   /** servers shown on the pages; events of other servers are hidden unless "All servers" */
   shownServers?: string[];
+  /** time reference (#39): times are shown in reference time when it works */
+  clock?: TimeRefStatus | null;
 }
 
 /** Bridge-wide events (server null) are always shown. */
@@ -46,7 +49,15 @@ export function filterEvents(events: TrexEvent[], show: Set<Severity>, text: str
   );
 }
 
-export function EventLog({ events: allEvents, onClear, serverNames = {}, shownServers }: Props) {
+export function EventLog({
+  events: allEvents,
+  onClear,
+  serverNames = {},
+  shownServers,
+  clock,
+}: Props) {
+  const offset = clockOffset(clock);
+  const refName = clock?.ok ? clock.source.toUpperCase() : null;
   const [show, setShow] = useState<Set<Severity>>(new Set(["error", "warning", "info"]));
   const [text, setText] = useState("");
   const [allServers, setAllServers] = useState(false);
@@ -116,7 +127,9 @@ export function EventLog({ events: allEvents, onClear, serverNames = {}, shownSe
         <table aria-label="Events">
           <thead>
             <tr>
-              <th>Time</th>
+              <th title={refName ? `${refName} time (GUI clock ${formatOffset(clock!.offset_ms)})` : "GUI server clock"}>
+                {refName ? `Time (${refName})` : "Time"}
+              </th>
               <th>Severity</th>
               <th>Server</th>
               <th>Source</th>
@@ -128,7 +141,7 @@ export function EventLog({ events: allEvents, onClear, serverNames = {}, shownSe
               const sev = SEVERITIES.find((s) => s.key === e.severity)!;
               return (
                 <tr key={`${e.seq}-${e.timestamp}-${e.message}`} className={`sev-row-${e.severity}`}>
-                  <td className="mono">{formatTime(e.timestamp)}</td>
+                  <td className="mono">{formatTime(e.timestamp + offset)}</td>
                   <td>
                     <span className={`sev sev-${e.severity}`}>
                       <span aria-hidden="true">{sev.icon}</span> {sev.label}

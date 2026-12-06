@@ -333,11 +333,14 @@ export function TelemetryPanel({
           </button>
         }
       >
-        <div className="counter-grid">
-          {COUNTER_TABLES.map((t) => (
-            <CounterTable key={t.title} spec={t} portIds={portIds} stats={stats} />
-          ))}
-        </div>
+        {/* rates on top, counts below; at most 3 tables in a row (#37) */}
+        {[COUNTER_TABLES.slice(0, 3), COUNTER_TABLES.slice(3)].map((row, i) => (
+          <div className="counter-grid" key={i} data-testid={`counter-row-${i}`}>
+            {row.map((t) => (
+              <CounterTable key={t.title} spec={t} portIds={portIds} stats={stats} />
+            ))}
+          </div>
+        ))}
       </Card>
 
       {mode === "ASTF" ? (

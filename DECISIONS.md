@@ -799,3 +799,81 @@ Status values: `Accepted` · `Proposed` (awaiting user confirmation) · `Superse
   the first and primary start button. The demo container seeds its entry with ASTF.
 - The connect itself still detects the running mode (D-025): STL servers keep working.
 - Existing entries keep their stored mode. The demo entry was switched to ASTF once.
+
+## D-033 — ASTF: all ports or none, no single-port selection (#36)
+- **Date:** 2026-12-06 · **Status:** Accepted (user: no option to mark single ports in ASTF
+  mode; a note, and acquire all ports or none). Refines D-025.
+- **Why:** TRex's ASTF client acquires the whole server context:
+  `ASTFClient.acquire(force)` has no port list and the server's `acquire` RPC takes every
+  port. Picking ports and pressing *Acquire* therefore always took all of them.
+- **UI:** on an ASTF server the port table has no checkboxes. The buttons read *Acquire all*,
+  *Force acquire all…* and *Release all*, and service mode acts on all ports too (it is
+  server-wide on ASTF, D-026). A note says why. STL keeps the per-port selection.
+- **Rejected:** limiting the traffic to chosen client ports with ASTF's `client_mask`
+  (offered; the user chose all-or-none).
+
+## D-034 — Telemetry counter tables: at most 3 in a row (#37)
+- **Date:** 2026-12-06 · **Status:** Accepted (user: Packets below Packet rate and Bit rate
+  L1/L2; at most 3 tables in a row, no scrolling). Refines D-022.
+- Two rows: *Packet rate, Bit rate L1, Bit rate L2* on top; *Packets, Bytes, Error counters*
+  below. Each row is a 3-column grid (2 below 1100 px, 1 below 720 px), and the tables fill
+  their column, so nothing scrolls sideways.
+
+## D-035 — Reports hold only the events of their time window (#38)
+- **Date:** 2026-12-06 · **Status:** Accepted (user: only logs in the timeslot of the
+  recording). Fixes D-028.
+- **Cause:** TRex events were dated when the GUI fetched them, not when they happened. With
+  no browser open the GUI fetches only while recording, so older events (e.g. "Port 0 was
+  taken" from the acquire before the start) landed inside the recording.
+- **Fix:**
+  - recording start fetches the waiting TRex events first, so they go to the log, not
+    the report;
+  - TRex events keep their own time: the client stores the receive time as
+    `YYYY-mm-dd HH:MM:SS` only, so an event fetched in a later second is dated to the end of
+    its second (`event_time`), not to the fetch;
+  - the PDF lists only events between start and stop (`events_in_window`).
+
+## D-036 — Time reference: NTP measured, PTP via the host's linuxptp (#39)
+- **Date:** 2026-12-06 · **Status:** Accepted (user: an NTP/PTP server option for reference
+  with other logs; "NTP query + PTP via host").
+- **Why:** every time in logs and reports comes from the GUI server's clock. To match them
+  with switch and DUT logs, the GUI states how far that clock is from a reference.
+- **Setting:** one for the whole GUI (all times come from its clock), on the Server page:
+  *None*, *NTP server* (host, host:port or [IPv6]:port), or *PTP* (ptp4l socket, domain).
+  Stored in `<data dir>/timeref.json`. API: `GET/PUT /api/timeref`,
+  `POST /api/timeref/check`.
+- **NTP:** an SNTP query (RFC 4330, stdlib UDP), best of 4 by round trip. Gives the offset
+  (reference − GUI clock), uncertainty (half the round trip), stratum and reference id.
+  Unsynchronized servers (stratum 0, LI=3) count as failed.
+- **PTP:** the host's clock follows PTP with linuxptp (ptp4l, plus phc2sys for hardware
+  timestamping). The GUI sends GET TIME_STATUS_NP and PORT_DATA_SET management messages to
+  ptp4l's Unix socket, the same messages linuxptp's `pmc -z` sends. It reads the offset to
+  the master, the grandmaster and the port state.
+  - **Default socket:** ptp4l's read-only `/var/run/ptp4lro` (mode 0666), so the GUI needs no
+    root.
+  - **When it counts as working:** SLAVE with a grandmaster, or this host being the
+    grandmaster itself (MASTER, no other grandmaster).
+  - **No correction:** the system clock is PTP time, so nothing is added; the offset to the
+    master is shown as the sync quality.
+- **When it is measured:** every 60 s, also with no browser, when the setting changes, and
+  at every recording's start and end. Recordings keep every measurement.
+- **Shown:**
+  - **Server page:** the status, e.g. "NTP ntp.lab (stratum 2, ref 10.0.0.1) · GUI clock
+    offset +12.5 ms ±0.4 ms", or why it fails.
+  - **Logs page:** times are reference times, and the column says *Time (NTP)*.
+  - **Reports:** a *Time reference* line on the cover (the median offset, worst
+    uncertainty, drift, measurements), all absolute times in reference time, an
+    events *Clock* column with milliseconds, and the method.
+- **Tests:**
+  - a fake NTP server 5 s ahead;
+  - PTP messages built and parsed, and a fake ptp4l socket;
+  - a CI job with real linuxptp (master and slave on a veth pair, software timestamping),
+    queried as a normal user. Checked against linuxptp 4.0: the same values as
+    `pmc GET TIME_STATUS_NP`;
+  - an e2e test with a fake NTP responder 2 s ahead.
+- **Rejected:**
+  - correcting every stored timestamp (it would mix corrected and uncorrected times; the
+    offset is applied when times are shown);
+  - running a PTP slave inside the GUI (needs hardware timestamping and root);
+  - parsing `pmc` output (CLI scraping);
+  - a time reference per TRex server (the times come from the GUI server's clock).

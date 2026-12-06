@@ -16,6 +16,7 @@ from pathlib import Path
 
 from ..adapter.errors import InvalidStateError, TrexGuiError
 from ..adapter.models import Event
+from ..timeref import TimeRefStatus
 from .analysis import analyze
 from .model import RecordedAction, Recording, RecordingStatus, ReportInfo, Sample, Setup
 from .pdf import render
@@ -105,6 +106,12 @@ class ReportStore:
             r = self._active.get(e.server or "")
             if r is not None and e.timestamp >= r.started_at:
                 r.events.append(e)
+
+    def add_timeref(self, status: TimeRefStatus, server_id: str | None = None) -> None:
+        """A time reference measurement for one recording, or all running ones (#39)."""
+        for sid, r in list(self._active.items()):
+            if server_id is None or sid == server_id:
+                r.timeref.append(status)
 
     def add_action(self, server_id: str, text: str, **details: object) -> None:
         r = self._active.get(server_id)

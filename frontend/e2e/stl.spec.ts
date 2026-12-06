@@ -3,6 +3,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
+import dgram from "node:dgram";
 
 const HOST = process.env.E2E_TREX_HOST;
 const PROFILE = path.resolve(
@@ -579,8 +580,10 @@ test("ASTF: LLDP/CDP neighbors, HTTP flows, counters and latency (#8 #29)", asyn
   await expect(page.getByTestId("role-0")).toHaveText("Client side");
   await expect(page.getByTestId("role-1")).toHaveText("Server side");
 
-  // ASTF takes the whole server (a previous run may have left an owner)
-  await page.getByRole("button", { name: "Force acquire…" }).click();
+  // ASTF takes the whole server (a previous run may have left an owner): no port selection (#36)
+  await expect(page.getByTestId("astf-ports-note")).toContainText("all ports or none");
+  await expect(page.getByLabel("Select all ports")).toHaveCount(0);
+  await page.getByRole("button", { name: "Force acquire all…" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Force acquire" }).click();
   await expect(youTags(page)).toHaveCount(2);
   // LLDP/CDP on ASTF (#29): the looped ports see each other
@@ -623,8 +626,7 @@ test("ASTF: LLDP/CDP neighbors, HTTP flows, counters and latency (#8 #29)", asyn
   await card.getByRole("button", { name: "Clear profile" }).click();
   await expect(card.getByTestId("astf-summary")).toContainText("no profile loaded");
   for (const p of [0, 1]) await setDiscovery(page, p, false);
-  await page.getByLabel("Select all ports").check();
-  await page.getByRole("button", { name: "Release" }).click();
+  await page.getByRole("button", { name: "Release all" }).click();
   await expect(youTags(page)).toHaveCount(0);
   await disconnectServer(page, A);
 });
@@ -782,4 +784,59 @@ test("server list: export YAML and JSON, import a file (#35)", async ({ page }) 
   await page.getByRole("button", { name: `Delete ${name}` }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
   await expect(row(page, name)).toHaveCount(0);
+});
+
+/** An NTP server whose clock runs ``skewSec`` ahead (SNTP answer to each request). */
+async function fakeNtp(skewSec: number): Promise<{ port: number; close: () => void }> {
+  const sock = dgram.createSocket("udp4");
+  const ntp = (t: number, buf: Buffer, at: number) => {
+    const sec = Math.floor(t) + 2208988800;
+    buf.writeUInt32BE(sec >>> 0, at);
+    buf.writeUInt32BE(Math.floor((t % 1) * 2 ** 32) >>> 0, at + 4);
+  };
+  sock.on("message", (req, rinfo) => {
+    const now = Date.now() / 1000 + skewSec;
+    const r = Buffer.alloc(48);
+    r[0] = (4 << 3) | 4; // version 4, server
+    r[1] = 2; // stratum
+    r.set([10, 0, 0, 1], 12);
+    req.copy(r, 24, 40, 48); // originate = client's transmit
+    ntp(now, r, 32);
+    ntp(now, r, 40);
+    sock.send(r, rinfo.port, rinfo.address);
+  });
+  await new Promise<void>((ok) => sock.bind(0, "127.0.0.1", ok));
+  return { port: sock.address().port, close: () => sock.close() };
+}
+
+test("time reference: NTP offset on the Server page, NTP times in the log (#39)", async ({
+  page,
+}) => {
+  const ntp = await fakeNtp(2); // 2 s ahead of the GUI server
+  try {
+    await page.goto("/#/server");
+    const card = page.getByRole("region", { name: "Time reference" });
+    await card.getByRole("combobox", { name: "Source" }).selectOption("ntp");
+    await card.getByRole("textbox", { name: "NTP server" }).fill(`127.0.0.1:${ntp.port}`);
+    await card.getByRole("button", { name: "Save and check" }).click();
+    const status = card.getByTestId("timeref-status");
+    await expect(status).toContainText(`NTP 127.0.0.1:${ntp.port} (stratum 2, ref 10.0.0.1)`);
+    const offset = Number((await status.textContent())!.match(/offset \+([\d.]+) ms/)![1]);
+    expect(offset).toBeGreaterThan(1950);
+    expect(offset).toBeLessThan(2050);
+    await shot(page, "time-reference");
+
+    await openPage(page, "Logs");
+    await expect(page.getByRole("columnheader", { name: "Time (NTP)" })).toBeVisible();
+    await expect(page.getByRole("table", { name: "Events" })).toContainText(
+      `Time reference: NTP 127.0.0.1:${ntp.port}`,
+    );
+  } finally {
+    ntp.close();
+    // back to no reference
+    const r = await page.request.put("/api/timeref", {
+      data: { source: "none", ntp_server: null, ptp_socket: "/var/run/ptp4lro", ptp_domain: 0 },
+    });
+    expect(r.status()).toBe(200);
+  }
 });

@@ -34,6 +34,10 @@ PAIRS = {
     "ProfileInfo": "ProfileInfo",
     "ProfileSource": "ProfileSource",
     "ProfileCatalog": "ProfileCatalog",
+    "ImportResult": "ImportResult",  # (#35)
+    "TimeRefSettings": "TimeRefSettings",  # (#39)
+    "TimeRefStatus": "TimeRefStatus",
+    "TimeRefInfo": "TimeRefInfo",
 }
 
 

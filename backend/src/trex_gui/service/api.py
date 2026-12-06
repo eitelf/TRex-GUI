@@ -64,6 +64,7 @@ from ..servers import (
     default_port_groups,
     parse_server_list,
 )
+from ..timeref import TimeRef, TimeRefSettings, TimeRefStatus
 from .session import SessionManager
 
 log = logging.getLogger("trex_gui.bridge")
@@ -116,9 +117,19 @@ class BridgeSettings:
     # test reports (#31): folder for recordings and PDFs; None = in memory only (tests)
     reports_dir: Path | None = None
     report_settle: float = 1.1  # seconds between the two final readings of a recording
+    # time reference (#39): GUI-wide NTP/PTP setting; None = in memory only (tests)
+    timeref_file: Path | None = None
+    timeref_interval: float = 60.0  # seconds between measurements
 
 
 # --- request / response bodies --------------------------------------------------------
+class TimeRefInfo(BaseModel):
+    """The GUI-wide time reference (#39): setting and last measurement."""
+
+    settings: TimeRefSettings
+    status: TimeRefStatus | None = None
+
+
 class PortsBody(BaseModel):
     ports: list[int] = Field(min_length=1)
 
@@ -262,6 +273,7 @@ def create_app(
     sessions = SessionManager(adapter_factory, mode_factories)
     hub = Hub(settings.event_history)
     reports = ReportStore(settings.reports_dir)
+    timeref = TimeRef(settings.timeref_file)  # (#39)
     hub.listeners.append(reports.add_events)
 
     def server_state(e: ServerEntry, live: dict) -> ServerState:
@@ -418,11 +430,28 @@ def create_app(
             if isinstance(r, Exception):
                 log.error("LLDP/CDP discovery on server %s failed: %r", sid, r)
 
+    async def check_timeref(server_id: str | None = None) -> TimeRefStatus | None:
+        """Measure the GUI clock against the reference (#39); recordings keep the result."""
+        if timeref.settings.source == "none":
+            return None
+        st = await asyncio.to_thread(timeref.check)
+        if st is not None:
+            reports.add_timeref(st, server_id)
+            await hub.broadcast({"type": "timeref", "data": st.model_dump(mode="json")})
+        return st
+
     async def poller() -> None:
         next_discovery = 0.0
         next_daemon = 0.0
+        next_timeref = 0.0
         while True:
             await asyncio.sleep(settings.stats_interval)
+            if time.monotonic() >= next_timeref:
+                next_timeref = time.monotonic() + settings.timeref_interval
+                try:
+                    await check_timeref()
+                except Exception:
+                    log.exception("time reference check failed")
             if hub.clients and time.monotonic() >= next_daemon:
                 next_daemon = time.monotonic() + settings.daemon_interval
                 try:
@@ -467,6 +496,7 @@ def create_app(
     app.state.poll_once = poll_once
     app.state.discovery_once = discovery_once
     app.state.reports = reports
+    app.state.timeref = timeref
 
     def _token_ok(supplied: str | None) -> bool:
         return settings.token is None or (
@@ -502,6 +532,35 @@ def create_app(
         409: {"model": ErrorBody},
         502: {"model": ErrorBody},
     }
+
+    # --- time reference (#39) -------------------------------------------------------------
+    @app.get("/api/timeref", response_model=TimeRefInfo)
+    async def get_timeref() -> TimeRefInfo:
+        return TimeRefInfo(settings=timeref.settings, status=timeref.status)
+
+    @app.put("/api/timeref", response_model=TimeRefInfo)
+    async def set_timeref(body: TimeRefSettings) -> TimeRefInfo:
+        """Set the NTP/PTP reference for the whole GUI and measure right away."""
+        timeref.save(body)
+        st = await check_timeref()
+        what = "off" if body.source == "none" else (st.reference or body.source) if st else ""
+        await hub.record(
+            [
+                Event(
+                    timestamp=time.time(),
+                    severity=EventSeverity.INFO if st is None or st.ok else EventSeverity.WARNING,
+                    source="bridge",
+                    message=f"Time reference: {what}"
+                    + (f" ({st.message})" if st is not None and st.message else ""),
+                )
+            ]
+        )
+        return TimeRefInfo(settings=timeref.settings, status=timeref.status)
+
+    @app.post("/api/timeref/check", response_model=TimeRefInfo)
+    async def check_timeref_now() -> TimeRefInfo:
+        await check_timeref()
+        return TimeRefInfo(settings=timeref.settings, status=timeref.status)
 
     @app.get("/api/health")
     async def health() -> dict[str, str]:
@@ -710,6 +769,8 @@ def create_app(
                     await asyncio.sleep(settings.report_settle)
                 with contextlib.suppress(TrexGuiError):
                     await poll_server(sid)
+        with contextlib.suppress(Exception):
+            await check_timeref(sid)  # and at the end (#39)
         info = await asyncio.to_thread(reports.stop, sid)
         msg = f"Test report ready: {info.title}" + (f" ({why})" if why else "")
         await hub.record(
@@ -737,6 +798,11 @@ def create_app(
         counters plus events and traffic actions, until stop."""
         e = store.get(sid)
         s = sessions.get(sid)  # must be connected
+        # events that happened before the start go to the log now, not into the report (#38)
+        early: list[Event] = await s.call(s.adapter.pop_events)
+        for ev in early:
+            ev.server = sid
+        await hub.record(early)
         ports: list[PortInfo] = await s.call(s.adapter.get_ports)
         state = server_state(e, sessions.connected())
         setup = Setup(
@@ -751,6 +817,7 @@ def create_app(
         )
         st = reports.start(sid, setup, body.title, body.note)
         record_traffic[sid] = body.traffic
+        await check_timeref(sid)  # the clock offset at the start (#39)
         await hub.record(
             [
                 Event(

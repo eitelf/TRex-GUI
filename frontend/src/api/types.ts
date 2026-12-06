@@ -355,3 +355,33 @@ export interface ImportResult {
   added: string[];
   updated: string[];
 }
+
+/** Time reference (#39): NTP measured by the GUI server, or PTP via the host's linuxptp. */
+export type TimeRefSource = "none" | "ntp" | "ptp";
+
+export interface TimeRefSettings {
+  source: TimeRefSource;
+  ntp_server: string | null;
+  ptp_socket: string;
+  ptp_domain: number;
+}
+
+/** offset_ms = reference minus GUI clock: add it to a GUI time to get reference time. */
+export interface TimeRefStatus {
+  source: TimeRefSource;
+  ok: boolean;
+  checked_at: number;
+  reference: string | null;
+  offset_ms: number;
+  uncertainty_ms: number | null;
+  stratum: number | null;
+  ptp_master_offset_ns: number | null;
+  ptp_port_state: string | null;
+  ptp_grandmaster: string | null;
+  message: string | null;
+}
+
+export interface TimeRefInfo {
+  settings: TimeRefSettings;
+  status: TimeRefStatus | null;
+}

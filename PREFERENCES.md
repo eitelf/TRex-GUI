@@ -47,7 +47,12 @@ silently drifting.
   a group may hold several pairs, **paired by order**; never a group without source or
   destination, never uneven counts (stated 2026-11-29 / 2026-12-01).
 - Per-port counters: **small tables, TX and RX side by side**, not one wide table (#22,
-  2026-12-01).
+  2026-12-01). **At most 3 tables in a row**, rates on top and counts below, no scrolling
+  (#37, 2026-12-06).
+- **ASTF: no single-port selection**; a note, and all ports or none (#36, 2026-12-06).
+- **Reports list only what happened during the recording** (#38, 2026-12-06).
+- **Time reference** (#39, 2026-12-06): an NTP server (measured) or PTP (host clock via
+  linuxptp), so logs and reports can be matched with other devices' logs.
 - **LLDP/CDP discovery is a per-port switch**, off by default (#26, 2026-12-01). Ports can be
   named; group and role are separate columns (#25).
 - **ASTF** (#8, 2026-12-01): supported next to STL; the bridge picks the mode on connect.

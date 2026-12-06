@@ -79,6 +79,13 @@ describe("telemetry dashboard (#9)", () => {
       expect(heads.slice(0, 3)).toEqual(["Port", "TX", "RX"]);
       expect(within(table).getAllByRole("row")).toHaveLength(4); // header, port 0, port 1, total
     }
+    // rates in the first row, counts below; never more than 3 in a row (#37)
+    const rowNames = (i: number) =>
+      within(screen.getByTestId(`counter-row-${i}`))
+        .getAllByRole("table")
+        .map((t) => t.getAttribute("aria-label"));
+    expect(rowNames(0)).toEqual(tables.slice(0, 3));
+    expect(rowNames(1)).toEqual(tables.slice(3));
     const rate = within(screen.getByRole("table", { name: "Packet rate" }));
     expect(rate.getAllByRole("row")[1]).toHaveTextContent(/0\s*1.00 kpps\s*0 pps/); // port 0 sends
     expect(screen.getByTestId("opackets-0")).toHaveTextContent("100,000");

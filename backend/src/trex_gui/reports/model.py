@@ -20,6 +20,7 @@ from ..adapter.models import (
     StatsSnapshot,
 )
 from ..servers import PortGroup
+from ..timeref import TimeRefStatus
 
 
 class Sample(BaseModel):
@@ -62,6 +63,8 @@ class Recording(BaseModel):
     samples: list[Sample] = Field(default_factory=list)
     events: list[Event] = Field(default_factory=list)
     actions: list[RecordedAction] = Field(default_factory=list)
+    # time reference measurements during the recording (#39): start, every minute, stop
+    timeref: list[TimeRefStatus] = Field(default_factory=list)
 
 
 # --- analysis results -------------------------------------------------------------------------

@@ -103,7 +103,9 @@ export function PortsPanel(props: Props) {
   const { ports, selected, onSelect, busy } = props;
   const names = props.names ?? {};
   const [confirmForce, setConfirmForce] = useState(false);
-  const sel = ports.filter((p) => selected.has(p.port_id));
+  // ASTF (#36): TRex acquires/releases the whole server, so every action is on all ports
+  const all = !!props.astf;
+  const sel = all ? ports : ports.filter((p) => selected.has(p.port_id));
   const ids = sel.map((p) => p.port_id);
   const allChecked = ports.length > 0 && sel.length === ports.length;
   const foreign = sel.filter((p) => p.owner && !p.acquired);
@@ -132,34 +134,42 @@ export function PortsPanel(props: Props) {
       <div className="card-head">
         <h2>Ports</h2>
         <div className="row">
-          {btn("Acquire", "acquire", () => props.onAcquire(ids, false))}
+          {btn(all ? "Acquire all" : "Acquire", "acquire", () => props.onAcquire(ids, false))}
           <button
             type="button"
             className="danger-outline"
             disabled={busy || !allowed("acquire", sel)}
             onClick={() => setConfirmForce(true)}
           >
-            Force acquire…
+            {all ? "Force acquire all…" : "Force acquire…"}
           </button>
-          {btn("Release", "release", () => props.onRelease(ids))}
+          {btn(all ? "Release all" : "Release", "release", () => props.onRelease(ids))}
           {btn("Service mode on", "serviceMode", () => props.onServiceMode(ids, true))}
           {btn("Service mode off", "serviceMode", () => props.onServiceMode(ids, false))}
         </div>
       </div>
+      {all && (
+        <p className="muted small" data-testid="astf-ports-note">
+          ASTF runs on the whole server: TRex acquires and releases all ports together (one
+          ASTF context per server), so single ports can't be picked. Acquire all ports or none.
+        </p>
+      )}
       <div className="table-wrap">
         <table aria-label="Port list">
           <thead>
             <tr>
-              <th>
-                <input
-                  type="checkbox"
-                  aria-label="Select all ports"
-                  checked={allChecked}
-                  onChange={() =>
-                    onSelect(allChecked ? new Set() : new Set(ports.map((p) => p.port_id)))
-                  }
-                />
-              </th>
+              {!all && (
+                <th>
+                  <input
+                    type="checkbox"
+                    aria-label="Select all ports"
+                    checked={allChecked}
+                    onChange={() =>
+                      onSelect(allChecked ? new Set() : new Set(ports.map((p) => p.port_id)))
+                    }
+                  />
+                </th>
+              )}
               <th>Port</th>
               <th>Name</th>
               <th>Group</th>
@@ -178,15 +188,20 @@ export function PortsPanel(props: Props) {
             {ports.map((p) => {
               const r = props.groups ? roleOf(props.groups, p.port_id) : null;
               return (
-                <tr key={p.port_id} className={selected.has(p.port_id) ? "selected" : undefined}>
-                  <td>
-                    <input
-                      type="checkbox"
-                      aria-label={`Select port ${p.port_id}`}
-                      checked={selected.has(p.port_id)}
-                      onChange={() => toggle(p.port_id)}
-                    />
-                  </td>
+                <tr
+                  key={p.port_id}
+                  className={!all && selected.has(p.port_id) ? "selected" : undefined}
+                >
+                  {!all && (
+                    <td>
+                      <input
+                        type="checkbox"
+                        aria-label={`Select port ${p.port_id}`}
+                        checked={selected.has(p.port_id)}
+                        onChange={() => toggle(p.port_id)}
+                      />
+                    </td>
+                  )}
                   <td>{p.port_id}</td>
                   <td>
                     <NameCell
@@ -269,7 +284,7 @@ export function PortsPanel(props: Props) {
             })}
             {ports.length === 0 && (
               <tr>
-                <td colSpan={13} className="muted">
+                <td colSpan={all ? 12 : 13} className="muted">
                   No ports reported by the server.
                 </td>
               </tr>
@@ -345,7 +360,7 @@ export function PortsPanel(props: Props) {
 
       {confirmForce && (
         <ConfirmDialog
-          title="Force acquire ports?"
+          title={all ? "Force acquire all ports?" : "Force acquire ports?"}
           confirmLabel="Force acquire"
           onCancel={() => setConfirmForce(false)}
           onConfirm={() => {
