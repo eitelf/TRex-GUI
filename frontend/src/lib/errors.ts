@@ -72,6 +72,10 @@ const EXPLAIN: Partial<Record<ApiError["code"], { title: string; hint: string }>
     title: "Invalid port group",
     hint: "Every group needs a unique name and two different ports that exist; a port can be in one group only.",
   },
+  invalid_import: {
+    title: "Server list not imported",
+    hint: "Use a YAML or JSON file exported by a TRex GUI (or a list of entries with name and host). Nothing was changed.",
+  },
   validation_error: {
     title: "Invalid input",
     hint: "Check the form values.",

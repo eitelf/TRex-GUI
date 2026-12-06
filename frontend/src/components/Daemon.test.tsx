@@ -44,7 +44,7 @@ describe("TRex daemon (#30)", () => {
     expect(row.getByTestId("trex-state-Lab A")).toHaveTextContent("Stopped");
     // the entry's default mode comes first and is the primary action
     const buttons = row.getAllByRole("button", { name: /^Start / }).map((b) => b.textContent);
-    expect(buttons).toEqual(["Start STL", "Start ASTF"]);
+    expect(buttons).toEqual(["Start ASTF", "Start STL"]); // ASTF is the default (#34)
     fireEvent.click(row.getByRole("button", { name: "Start ASTF" }));
     await waitFor(() =>
       expect(bridge.callsTo("POST", "/daemon/start")[0]?.body).toEqual({

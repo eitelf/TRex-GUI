@@ -16,10 +16,15 @@ import time
 import uuid
 from pathlib import Path
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from .adapter.daemon import DaemonSettings
-from .adapter.errors import NameConflictError, PortGroupError, ServerNotFoundError
+from .adapter.errors import (
+    InvalidImportError,
+    NameConflictError,
+    PortGroupError,
+    ServerNotFoundError,
+)
 from .adapter.models import ConnectionConfig
 
 log = logging.getLogger("trex_gui.servers")
@@ -169,6 +174,62 @@ class ServerEntry(ServerEntryIn):
         return sorted(p for p, s in self.port_settings.items() if s.discovery)
 
 
+EXPORT_FORMAT = "trex-gui-servers"
+
+
+class ServerExport(ServerEntryIn):
+    """One server in an exported list (#35): what the user set up, without the id and the
+    timestamps of this GUI, so the file can be imported by another GUI."""
+
+    port_groups: list[PortGroup] | None = None
+    port_settings: dict[int, PortSettings] = Field(default_factory=dict)
+
+
+class ImportResult(BaseModel):
+    added: list[str] = Field(default_factory=list)
+    updated: list[str] = Field(default_factory=list)
+
+
+def parse_server_list(raw: object) -> list[ServerExport]:
+    """Entries of an exported document (``{"format", "version", "servers": [...]}``) or of a
+    bare list. Every entry is checked before anything changes; errors name the entry."""
+    if isinstance(raw, dict):
+        fmt = raw.get("format", EXPORT_FORMAT)
+        if fmt != EXPORT_FORMAT:
+            raise InvalidImportError(f"not a TRex GUI server list (format {fmt!r})")
+        version = raw.get("version", FILE_VERSION)
+        if not isinstance(version, int) or version > FILE_VERSION:
+            raise InvalidImportError(
+                f"server list version {version!r} is newer than this GUI understands "
+                f"({FILE_VERSION})"
+            )
+        raw = raw.get("servers")
+    if not isinstance(raw, list):
+        raise InvalidImportError("expected a list of servers (or a document with 'servers:')")
+    entries: list[ServerExport] = []
+    seen: set[str] = set()
+    for i, item in enumerate(raw, start=1):
+        label = f"entry {i}" + (
+            f" ({item.get('name')!r})" if isinstance(item, dict) and item.get("name") else ""
+        )
+        try:
+            e = ServerExport.model_validate(item)
+            if e.port_groups is not None:
+                check_port_groups(e.port_groups, None)
+        except ValidationError as err:
+            first = err.errors()[0]
+            where = ".".join(str(x) for x in first["loc"]) or "entry"
+            raise InvalidImportError(f"{label}: {where}: {first['msg']}") from None
+        except PortGroupError as err:
+            raise InvalidImportError(f"{label}: {err.message}") from None
+        key = e.name.casefold()
+        if key in seen:
+            raise InvalidImportError(f"{label}: the name {e.name!r} appears twice")
+        seen.add(key)
+        entries.append(e)
+    return entries
+
+
 class ServerStore:
     """Thread-safe CRUD over the JSON file. ``path=None`` keeps everything in memory (tests)."""
 
@@ -250,6 +311,46 @@ class ServerStore:
             if self._entries.pop(server_id, None) is None:
                 raise ServerNotFoundError(f"no saved server with id {server_id!r}")
             self._save()
+
+    # --- import / export (#35) ---------------------------------------------------------------
+    def export(self) -> dict[str, object]:
+        return {
+            "format": EXPORT_FORMAT,
+            "version": FILE_VERSION,
+            "servers": [
+                ServerExport.model_validate(e.model_dump()).model_dump(mode="json")
+                for e in self.list()
+            ],
+        }
+
+    def import_entries(self, entries: list[ServerExport]) -> ImportResult:
+        """Merge by name (case-insensitive): update the entry with that name, add the others.
+        Nothing is deleted. Port groups and port settings change only when the file has them."""
+        result = ImportResult()
+        with self._lock:
+            by_name = {e.name.casefold(): e for e in self._entries.values()}
+            for item in entries:
+                fields = item.model_dump(exclude_unset=True)
+                old = by_name.get(item.name.casefold())
+                if old is None:
+                    entry = ServerEntry.model_validate(
+                        {
+                            "id": uuid.uuid4().hex[:12],
+                            "created_at": time.time(),
+                            **item.model_dump(),
+                        }
+                    )
+                    result.added.append(entry.name)
+                else:
+                    base = ServerEntryIn.model_validate(
+                        item.model_dump(include=set(ServerEntryIn.model_fields))
+                    ).model_dump()
+                    extra = {k: fields[k] for k in ("port_groups", "port_settings") if k in fields}
+                    entry = ServerEntry.model_validate({**old.model_dump(), **base, **extra})
+                    result.updated.append(entry.name)
+                self._entries[entry.id] = entry
+            self._save()
+        return result
 
     def set_port_groups(
         self, server_id: str, groups: list[PortGroup] | None, port_count: int | None

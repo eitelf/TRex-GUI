@@ -1090,3 +1090,12 @@ a.button-link.primary {
   color: var(--accent-text);
   border-color: var(--accent);
 }
+
+/* server list export/import (#35): next to "Add server" */
+.server-list-file {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}

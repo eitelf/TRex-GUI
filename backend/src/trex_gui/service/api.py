@@ -11,6 +11,7 @@ import asyncio
 import contextlib
 import hmac
 import ipaddress
+import json
 import logging
 import os
 import re
@@ -21,6 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
+import yaml
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -35,6 +37,7 @@ from ..adapter import (
     TrexGuiError,
 )
 from ..adapter.daemon import DaemonSettings, DaemonStatus, TrexDaemon
+from ..adapter.errors import InvalidImportError
 from ..adapter.models import (
     AstfStartRequest,
     AstfStats,
@@ -43,6 +46,7 @@ from ..adapter.models import (
     EventSeverity,
     PgidStats,
     PortInfo,
+    PortState,
     ProfileRequest,
     ServerInfo,
     StartRequest,
@@ -52,17 +56,21 @@ from ..profiles import ProfileCatalog, ProfileLibrary
 from ..reports.model import RecordingStatus, ReportInfo, Sample, Setup
 from ..reports.store import ReportStore
 from ..servers import (
+    ImportResult,
     PortGroup,
     ServerEntry,
     ServerEntryIn,
     ServerStore,
     default_port_groups,
+    parse_server_list,
 )
 from .session import SessionManager
 
 log = logging.getLogger("trex_gui.bridge")
 
 # TrexGuiError.code -> HTTP status
+IMPORT_LIMIT = 1024 * 1024  # a server list is a few KiB
+
 HTTP_STATUS = {
     "not_connected": 409,
     "server_mode": 409,
@@ -80,6 +88,7 @@ HTTP_STATUS = {
     "server_not_found": 404,
     "name_conflict": 409,
     "invalid_port_group": 422,
+    "invalid_import": 422,
     "trex_error": 502,
 }
 
@@ -160,6 +169,10 @@ class DaemonLog(BaseModel):
 class RecordingBody(BaseModel):
     title: str = Field("", max_length=120, description="what is tested, e.g. Pull cable A")
     note: str = Field("", max_length=2000, description="free text for the report")
+    traffic: bool = Field(
+        True,
+        description="start loaded traffic that is not running now, stop traffic at the end (#33)",
+    )
 
 
 class PortGroupsBody(BaseModel):
@@ -519,6 +532,64 @@ def create_app(
         store.delete(sid)
         await push_servers()
 
+    # --- import / export of the server list (#35) -------------------------------------------
+    @app.get(
+        "/api/servers/export",
+        responses={200: {"content": {"application/yaml": {}, "application/json": {}}}},
+    )
+    async def export_servers(format: Literal["yaml", "json"] = "yaml") -> Response:  # noqa: A002
+        """The saved servers as a file another TRex GUI can import (YAML or JSON)."""
+        data = store.export()
+        if format == "json":
+            body, media = json.dumps(data, indent=2) + "\n", "application/json"
+        else:
+            body = yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
+            media = "application/yaml"
+        return Response(
+            body,
+            media_type=media,
+            headers={"Content-Disposition": f'attachment; filename="trex-gui-servers.{format}"'},
+        )
+
+    @app.post(
+        "/api/servers/import",
+        response_model=ImportResult,
+        responses=errors,
+        openapi_extra={
+            "requestBody": {
+                "required": True,
+                "content": {
+                    "application/yaml": {"schema": {"type": "string"}},
+                    "application/json": {"schema": {"type": "object"}},
+                },
+            }
+        },
+    )
+    async def import_servers(request: Request) -> ImportResult:
+        """Merge a YAML or JSON server list by name: existing entries are updated, new ones
+        added, none deleted. Nothing changes if any entry is invalid."""
+        raw = await request.body()
+        if len(raw) > IMPORT_LIMIT:
+            raise InvalidImportError(f"the file is larger than {IMPORT_LIMIT // 1024} KiB")
+        try:
+            doc = yaml.safe_load(raw.decode("utf-8-sig"))  # JSON is valid YAML too
+        except (UnicodeDecodeError, yaml.YAMLError) as e:
+            raise InvalidImportError(f"not valid YAML or JSON: {str(e).splitlines()[0]}") from e
+        result = store.import_entries(parse_server_list(doc))
+        await hub.record(
+            [
+                Event(
+                    timestamp=time.time(),
+                    severity=EventSeverity.INFO,
+                    source="bridge",
+                    message=f"Imported server list: {len(result.added)} added, "
+                    f"{len(result.updated)} updated",
+                )
+            ]
+        )
+        await push_servers()
+        return result
+
     @app.post("/api/servers/{sid}/connect", response_model=ServerInfo, responses=errors)
     async def connect(sid: str) -> ServerInfo:
         entry = store.get(sid)
@@ -542,9 +613,95 @@ def create_app(
     def act(sid: str, text: str, **details: Any) -> None:
         reports.add_action(sid, text, **details)
 
+    # --- traffic that follows the recording (#33) --------------------------------------
+    last_mult: dict[str, dict[int, str]] = {}  # server -> port -> last STL multiplier
+    last_astf: dict[str, AstfStartRequest] = {}  # server -> last ASTF start
+    record_traffic: dict[str, bool] = {}  # server -> the recording starts/stops traffic
+
+    def forget_rate(sid: str, ports: list[int] | None) -> None:
+        """The remembered start rate belongs to the loaded profile: drop it with the profile."""
+        if not ports:  # all ports
+            last_mult.pop(sid, None)
+            last_astf.pop(sid, None)
+            return
+        for p in ports:
+            last_mult.get(sid, {}).pop(p, None)
+        last_astf.pop(sid, None)
+
+    def note(sid: str, message: str, severity: EventSeverity = EventSeverity.INFO) -> Event:
+        return Event(
+            timestamp=time.time(), severity=severity, source="bridge", message=message, server=sid
+        )
+
+    async def start_loaded_traffic(sid: str, s: Any, ports: list[PortInfo]) -> None:
+        """Start what is loaded but not running, on ports this GUI owns: STL with each
+        port's last multiplier (else the profile's own rate, "1"), ASTF with its last start
+        options. Continuous: the recording's stop ends it."""
+        loaded = [p for p in ports if p.state == PortState.STREAMS and p.acquired]
+        events: list[Event] = []
+        try:
+            if s.adapter.mode == "ASTF":
+                if loaded and len(loaded) == len(ports):
+                    last = last_astf.get(sid) or AstfStartRequest()
+                    req = last.model_copy(update={"duration": -1})
+                    await s.call(s.adapter.start_astf, req)
+                    act(
+                        sid,
+                        "Started ASTF traffic (recording)",
+                        mult=req.mult,
+                        latency_pps=req.latency_pps or None,
+                    )
+                    events.append(note(sid, "Recording started the loaded ASTF profile"))
+            else:
+                by_mult: dict[str, list[int]] = {}
+                for p in loaded:
+                    mult = last_mult.get(sid, {}).get(p.port_id, "1")
+                    by_mult.setdefault(mult, []).append(p.port_id)
+                for mult, ids in by_mult.items():
+                    await s.call(s.adapter.start, StartRequest(ports=ids, mult=mult))
+                    act(sid, "Started traffic (recording)", ports=ids, mult=mult)
+                if by_mult:
+                    started = sorted(i for ids in by_mult.values() for i in ids)
+                    events.append(note(sid, f"Recording started traffic on ports {started}"))
+        except TrexGuiError as e:
+            events.append(
+                note(sid, f"Recording could not start traffic: {e.message}", EventSeverity.WARNING)
+            )
+        if not events:
+            events.append(note(sid, "Recording: no loaded traffic to start (or already running)"))
+        await hub.record(events)
+
+    async def stop_recorded_traffic(sid: str) -> None:
+        """Stop this GUI's running traffic on the server at the end of a recording."""
+        s = sessions.get(sid)
+        ports: list[PortInfo] = await s.call(s.adapter.get_ports)
+        running = [
+            p.port_id
+            for p in ports
+            if p.acquired and p.state in (PortState.TRANSMITTING, PortState.PAUSED)
+        ]
+        if not running:
+            return
+        await s.call(s.adapter.stop, running)
+        act(sid, "Stopped traffic (recording ended)", ports=running)
+        await hub.record([note(sid, f"Recording stopped traffic on ports {running}")])
+
     async def finish_recording(
         sid: str, why: str | None = None, final_samples: bool = True
     ) -> ReportInfo:
+        if record_traffic.pop(sid, False) and sessions.is_connected(sid):
+            try:
+                await stop_recorded_traffic(sid)
+            except TrexGuiError as e:
+                await hub.record(
+                    [
+                        note(
+                            sid,
+                            f"Recording could not stop traffic: {e.message}",
+                            EventSeverity.WARNING,
+                        )
+                    ]
+                )
         if final_samples and sessions.is_connected(sid):
             # two last readings a second apart: counters of streams that just stopped settle
             # (RX lags the stop), so the report gets final per-stream loss (#31)
@@ -593,6 +750,7 @@ def create_app(
             port_names=e.port_names(),
         )
         st = reports.start(sid, setup, body.title, body.note)
+        record_traffic[sid] = body.traffic
         await hub.record(
             [
                 Event(
@@ -604,6 +762,8 @@ def create_app(
                 )
             ]
         )
+        if body.traffic:
+            await start_loaded_traffic(sid, s, ports)
         await push_servers()
         return st
 
@@ -773,6 +933,7 @@ def create_app(
     @app.post("/api/servers/{sid}/ports/reset", status_code=204, responses=errors)
     async def reset(sid: str, body: PortsBody) -> None:
         await call(sid, "reset", body.ports)
+        forget_rate(sid, body.ports)
 
     @app.post("/api/servers/{sid}/ports/service-mode", status_code=204, responses=errors)
     async def service_mode(sid: str, body: ServiceModeBody) -> None:
@@ -782,6 +943,7 @@ def create_app(
     @app.post("/api/servers/{sid}/traffic/profile", status_code=204, responses=errors)
     async def load_profile(sid: str, body: ProfileRequest) -> None:
         await call(sid, "load_profile", body)
+        forget_rate(sid, body.ports)  # a new profile: the last rate belonged to the old one
         act(
             sid,
             f"Loaded profile {os.path.basename(body.path)}",
@@ -794,11 +956,14 @@ def create_app(
     @app.post("/api/servers/{sid}/traffic/remove-streams", status_code=204, responses=errors)
     async def remove_streams(sid: str, body: PortsBody) -> None:
         await call(sid, "remove_all_streams", body.ports)
+        forget_rate(sid, body.ports)
         act(sid, "Removed all streams / cleared the profile", ports=body.ports)
 
     @app.post("/api/servers/{sid}/traffic/start", status_code=204, responses=errors)
     async def start(sid: str, body: StartRequest) -> None:
         await call(sid, "start", body)
+        for p in body.ports:  # the rate a recording restarts this port with (#33)
+            last_mult.setdefault(sid, {})[p] = body.mult
         act(
             sid,
             "Started traffic",
@@ -818,6 +983,7 @@ def create_app(
     async def astf_start(sid: str, body: AstfStartRequest) -> None:
         """Start the loaded ASTF profile on all ports (#8)."""
         await call(sid, "start_astf", body)
+        last_astf[sid] = body
         act(
             sid,
             "Started ASTF traffic",
@@ -846,6 +1012,9 @@ def create_app(
     @app.post("/api/servers/{sid}/traffic/update", status_code=204, responses=errors)
     async def update(sid: str, body: UpdateBody) -> None:
         await call(sid, "update", body.ports, body.mult, force=body.force)
+        for p in body.ports:  # a recording restarts with the rate the user ended at (#33)
+            if p in last_mult.get(sid, {}):
+                last_mult[sid][p] = body.mult
         act(sid, "Changed the rate", ports=body.ports, mult=body.mult)
 
     # --- telemetry --------------------------------------------------------------------

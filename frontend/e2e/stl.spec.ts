@@ -690,7 +690,9 @@ test("TRex daemon: start STL, stop, start ASTF from the Server page (#30)", asyn
   await stopIfRunning();
 });
 
-test("test report: record a run and download the PDF (#31)", async ({ page }) => {
+test("test report: recording starts the loaded traffic, stops it, PDF (#31, #33)", async ({
+  page,
+}) => {
   await openFresh(page);
   await connectServer(page, MAIN, { host: HOST! });
   await openPage(page, "Traffic Profile");
@@ -699,27 +701,28 @@ test("test report: record a run and download the PDF (#31)", async ({ page }) =>
   await expect(youTags(page)).toHaveCount(2);
   await page.getByRole("button", { name: "Remove all streams" }).click();
   await useGroup(page, { both: false });
-
-  const rec = page.getByRole("group", { name: `Recording ${MAIN}` });
-  await rec.getByRole("button", { name: /Record test/ }).click();
-  await rec.getByLabel("Test name").fill("E2E report run");
-  await rec.getByLabel("Note for the report").fill("pg_id flow + latency, no cable pulled");
-  await rec.getByRole("button", { name: "Start recording" }).click();
-  await expect(page.getByTestId(`recording-${MAIN}`)).toContainText("Recording · E2E report run");
-
   await page.getByLabel(/Profile file/).fill(PGID_PROFILE);
   await page.getByLabel(/Tunables/).fill("pps=500");
   await page.getByRole("button", { name: "Load profile" }).click();
   await expect(page.getByTestId("streams-0")).toHaveText("2");
-  await page.getByRole("button", { name: "Start", exact: true }).click();
-  await expect(state(page, 0)).toHaveText("Transmitting");
-  await page.waitForTimeout(6000); // a few samples
-  await page.getByRole("button", { name: "Stop", exact: true }).click();
   await expect(state(page, 0)).toHaveText("Streams loaded");
 
+  // the recording starts the loaded profile (#33) ...
+  const rec = page.getByRole("group", { name: `Recording ${MAIN}` });
+  await rec.getByRole("button", { name: /Record test/ }).click();
+  await rec.getByLabel("Test name").fill("E2E report run");
+  await rec.getByLabel("Note for the report").fill("pg_id flow + latency, no cable pulled");
+  await expect(rec.getByLabel(/Start loaded traffic now, stop it at the end/)).toBeChecked();
+  await rec.getByRole("button", { name: "Start recording" }).click();
+  await expect(page.getByTestId(`recording-${MAIN}`)).toContainText("Recording · E2E report run");
+  await expect(state(page, 0)).toHaveText("Transmitting");
+  await page.waitForTimeout(6000); // a few samples
+
+  // ... and ending it stops the traffic before the final readings
   await rec.getByRole("button", { name: "Stop and create report" }).click();
   const ready = page.getByTestId(`report-ready-${MAIN}`);
   await expect(ready).toContainText("E2E report run (PDF)", { timeout: 60_000 });
+  await expect(state(page, 0)).toHaveText("Streams loaded");
 
   await openPage(page, "Reports");
   const row = page.getByTestId("report-E2E report run").first();
@@ -743,4 +746,40 @@ test("test report: record a run and download the PDF (#31)", async ({ page }) =>
   await page.getByLabel("Select all ports").check();
   await page.getByRole("button", { name: "Release" }).click();
   await disconnectServer(page, MAIN);
+});
+
+test("server list: export YAML and JSON, import a file (#35)", async ({ page }) => {
+  await openFresh(page);
+  const files = page.getByRole("group", { name: "Server list file" });
+  for (const fmt of ["YAML", "JSON"]) {
+    const download = page.waitForEvent("download");
+    await files.getByRole("link", { name: `Export ${fmt}` }).click();
+    const d = await download;
+    expect(d.suggestedFilename()).toBe(`trex-gui-servers.${fmt.toLowerCase()}`);
+    const text = await (await d.createReadStream()).toArray();
+    expect(Buffer.concat(text).toString()).toContain("trex-gui-servers");
+  }
+
+  const name = "E2E imported";
+  const yaml = `servers:\n  - name: ${name}\n    host: 192.0.2.10\n    daemon: {mode: ASTF}\n`;
+  await page.getByLabel("Server list file to import").setInputFiles({
+    name: "servers.yaml",
+    mimeType: "application/yaml",
+    buffer: Buffer.from(yaml),
+  });
+  await expect(files.getByRole("status")).toContainText(/Imported: (1 added, 0|0 added, 1) updated/);
+  await expect(row(page, name)).toContainText("192.0.2.10");
+
+  // an invalid file changes nothing and says why
+  await page.getByLabel("Server list file to import").setInputFiles({
+    name: "bad.yaml",
+    mimeType: "application/yaml",
+    buffer: Buffer.from("- name: no host\n"),
+  });
+  await expect(page.getByText("Server list not imported")).toBeVisible();
+  await expect(row(page, "no host")).toHaveCount(0);
+
+  await page.getByRole("button", { name: `Delete ${name}` }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+  await expect(row(page, name)).toHaveCount(0);
 });

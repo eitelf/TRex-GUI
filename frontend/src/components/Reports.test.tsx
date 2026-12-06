@@ -22,6 +22,21 @@ describe("test reports (#31)", () => {
     expect(fmtUs(null)).toBe("—");
   });
 
+  it("a recording can leave the traffic alone (#33)", async () => {
+    window.location.hash = "#/telemetry";
+    const bridge = installFakeBridge({ connected: true, ports: [port(0), port(1)] });
+    render(<App />);
+    const group = within(await screen.findByRole("group", { name: "Recording Lab A" }));
+    fireEvent.click(group.getByRole("button", { name: /Record test/ }));
+    const box = group.getByLabelText(/Start loaded traffic now, stop it at the end/);
+    expect(box).toBeChecked();
+    fireEvent.click(box);
+    fireEvent.click(group.getByRole("button", { name: "Start recording" }));
+    await waitFor(() =>
+      expect(bridge.callsTo("POST", "/recording")[0]?.body).toMatchObject({ traffic: false }),
+    );
+  });
+
   it("records a test from the Telemetry page and offers the report", async () => {
     window.location.hash = "#/telemetry";
     const bridge = installFakeBridge({ connected: true, ports: [port(0), port(1)] });
@@ -37,6 +52,7 @@ describe("test reports (#31)", () => {
       expect(bridge.callsTo("POST", "/recording")[0]?.body).toEqual({
         title: "Pull cable A",
         note: "unplug port 1 after 30 s",
+        traffic: true, // loaded traffic starts with the recording by default (#33)
       }),
     );
     expect(await group.findByTestId("recording-Lab A")).toHaveTextContent(

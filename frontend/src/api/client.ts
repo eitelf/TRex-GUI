@@ -8,6 +8,7 @@ import type {
   AstfStartRequest,
   AstfStats,
   ErrorCode,
+  ImportResult,
   PgidStats,
   PortGroup,
   PortInfo,
@@ -39,10 +40,12 @@ type Method = "GET" | "POST" | "PUT" | "DELETE";
 async function request<T>(method: Method, path: string, body?: unknown): Promise<T> {
   let res: Response;
   try {
+    // a Blob (e.g. a picked file) goes as it is; anything else as JSON
+    const raw = body instanceof Blob;
     res = await fetch(`/api${path}`, {
       method,
-      headers: body === undefined ? undefined : { "Content-Type": "application/json" },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      headers: body === undefined || raw ? undefined : { "Content-Type": "application/json" },
+      body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
     });
   } catch (e) {
     throw new ApiError("network_error", `Bridge not reachable: ${(e as Error).message}`, 0);
@@ -81,8 +84,8 @@ export function serverApi(id: string) {
     daemonStop: () => post<ServerState>(`${b}/daemon/stop`),
     daemonLog: () => request<{ log: string }>("GET", `${b}/daemon/log`),
     // test recording (#31): sampled on the GUI server until stop, then a PDF report
-    recordingStart: (title: string, note = "") =>
-      post<RecordingStatus>(`${b}/recording`, { title, note }),
+    recordingStart: (title: string, note = "", traffic = true) =>
+      post<RecordingStatus>(`${b}/recording`, { title, note, traffic }),
     recordingStop: () => post<ReportInfo>(`${b}/recording/stop`),
     disconnect: () => post(`${b}/disconnect`),
 
@@ -116,6 +119,9 @@ export type ServerApi = ReturnType<typeof serverApi>;
 export const api = {
   servers: () => request<ServerState[]>("GET", "/servers"),
   createServer: (entry: ServerEntryIn) => post<ServerState>("/servers", entry),
+  // server list as a file (#35): YAML or JSON out, either in (merged by name)
+  serversExportUrl: (format: "yaml" | "json") => `/api/servers/export?format=${format}`,
+  importServers: (file: Blob) => post<ImportResult>("/servers/import", file),
   updateServer: (id: string, entry: ServerEntryIn) =>
     request<ServerState>("PUT", `/servers/${encodeURIComponent(id)}`, entry),
   deleteServer: (id: string) => request<void>("DELETE", `/servers/${encodeURIComponent(id)}`),

@@ -100,3 +100,98 @@ def test_report_ids_are_checked(env):
     c, *_ = env
     assert c.get("/api/reports/..%2Fsecret/pdf").status_code == 404
     assert c.get("/api/reports/nope").status_code == 404
+
+
+def _states(c, sid):
+    return {p["port_id"]: p["state"] for p in c.get(f"/api/servers/{sid}/ports").json()}
+
+
+def test_recording_starts_loaded_traffic_and_stops_it(env):
+    """#33: start what is loaded but not running (last rate), stop it when the recording ends."""
+    c, app, sid, clock = env
+    c.post(f"/api/servers/{sid}/traffic/profile", json={"path": "/p/udp.py", "ports": [0]})
+    c.post(f"/api/servers/{sid}/traffic/start", json={"ports": [0], "mult": "2000pps"})
+    c.post(f"/api/servers/{sid}/traffic/stop", json={"ports": [0]})
+    assert _states(c, sid)[0] == "streams"  # loaded, not running
+
+    r = c.post(f"/api/servers/{sid}/recording", json={"title": "auto"})
+    assert r.status_code == 201
+    assert _states(c, sid)[0] == "transmitting"
+    tick(c, app, clock)
+    tick(c, app, clock)
+    info = c.post(f"/api/servers/{sid}/recording/stop").json()
+    assert _states(c, sid)[0] == "streams"  # stopped with the recording
+
+    rec = app.state.reports.recording(info["id"])
+    acts = [(a.text, a.details) for a in rec.actions]
+    assert acts[0] == ("Started traffic (recording)", {"ports": [0], "mult": "2000pps"})
+    assert acts[-1] == ("Stopped traffic (recording ended)", {"ports": [0]})
+    d = next(x for x in app.state.reports.list())
+    assert d.total_lost == 0
+    msgs = [e["message"] for e in c.get("/api/events").json()]
+    assert "Recording started traffic on ports [0]" in msgs
+    assert "Recording stopped traffic on ports [0]" in msgs
+
+
+def test_a_new_profile_forgets_the_last_rate(env):
+    """#33: the rate remembered for a port belongs to its profile (live: a 1 pps rate from
+    an earlier profile was refused by a profile with a 500 pps minimum)."""
+    c, app, sid, clock = env
+    c.post(f"/api/servers/{sid}/traffic/profile", json={"path": "/p/a.py", "ports": [0]})
+    c.post(f"/api/servers/{sid}/traffic/start", json={"ports": [0], "mult": "2000pps"})
+    c.post(f"/api/servers/{sid}/traffic/update", json={"ports": [0], "mult": "3000pps"})
+    c.post(f"/api/servers/{sid}/traffic/stop", json={"ports": [0]})
+    c.post(f"/api/servers/{sid}/recording", json={"title": "same profile"})
+    info = c.post(f"/api/servers/{sid}/recording/stop").json()
+    first = app.state.reports.recording(info["id"]).actions[0]
+    assert first.details["mult"] == "3000pps"  # the rate the user ended at
+
+    c.post(f"/api/servers/{sid}/traffic/profile", json={"path": "/p/b.py", "ports": [0]})
+    c.post(f"/api/servers/{sid}/recording", json={"title": "new profile"})
+    info = c.post(f"/api/servers/{sid}/recording/stop").json()
+    first = app.state.reports.recording(info["id"]).actions[0]
+    assert (first.text, first.details["mult"]) == ("Started traffic (recording)", "1")
+
+
+def test_recording_can_leave_traffic_alone(env):
+    c, app, sid, clock = env
+    c.post(f"/api/servers/{sid}/traffic/profile", json={"path": "/p/udp.py", "ports": [0]})
+    c.post(f"/api/servers/{sid}/recording", json={"title": "manual", "traffic": False})
+    assert _states(c, sid)[0] == "streams"  # not started
+    c.post(f"/api/servers/{sid}/traffic/start", json={"ports": [0], "mult": "1"})
+    c.post(f"/api/servers/{sid}/recording/stop")
+    assert _states(c, sid)[0] == "transmitting"  # still running: the user owns it
+    c.post(f"/api/servers/{sid}/traffic/stop", json={"ports": [0]})
+
+
+def test_recording_with_nothing_loaded_says_so(env):
+    c, app, sid, clock = env
+    c.post(f"/api/servers/{sid}/recording", json={"title": "empty"})
+    msgs = [e["message"] for e in c.get("/api/events").json()]
+    assert "Recording: no loaded traffic to start (or already running)" in msgs
+    c.post(f"/api/servers/{sid}/recording/stop")
+
+
+def test_recording_starts_and_stops_a_loaded_astf_profile(tmp_path):
+    from trex_gui.adapter import FakeAstfAdapter
+
+    app = create_app(
+        lambda: FakeTrexAdapter(port_count=2),
+        BridgeSettings(stats_interval=3600, reports_dir=tmp_path, report_settle=0),
+        {"ASTF": lambda: FakeAstfAdapter(port_count=2)},
+    )
+    with TestClient(app) as c:
+        sid = c.post("/api/servers", json={"name": "A", "host": "lab-astf"}).json()["id"]
+        assert c.post(f"/api/servers/{sid}/connect").json()["mode"] == "ASTF"
+        c.post(f"/api/servers/{sid}/ports/acquire", json={"ports": [0, 1]})
+        c.post(f"/api/servers/{sid}/traffic/profile", json={"path": "/p/http.py", "ports": [0, 1]})
+        c.post(f"/api/servers/{sid}/astf/start", json={"mult": 7, "latency_pps": 50})
+        c.post(f"/api/servers/{sid}/traffic/stop", json={"ports": [0, 1]})
+        c.post(f"/api/servers/{sid}/recording", json={"title": "astf"})
+        st = c.get(f"/api/servers/{sid}/astf/stats").json()
+        assert st["profile_state"] == "transmitting" and st["cps"] == 700  # last mult 7
+        info = c.post(f"/api/servers/{sid}/recording/stop").json()
+        assert c.get(f"/api/servers/{sid}/astf/stats").json()["profile_state"] == "loaded"
+        rec = app.state.reports.recording(info["id"])
+        assert rec.actions[0].text == "Started ASTF traffic (recording)"
+        assert rec.actions[0].details == {"mult": 7.0, "latency_pps": 50}

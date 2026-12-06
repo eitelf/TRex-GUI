@@ -17,6 +17,8 @@ export function elapsed(seconds: number): string {
   return h ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
 }
 
+type RecordForm = { title: string; note: string; traffic: boolean };
+
 export function RecordControl({
   server,
   onChanged,
@@ -25,7 +27,7 @@ export function RecordControl({
   onChanged: () => void;
 }) {
   const rec = server.recording;
-  const [form, setForm] = useState<{ title: string; note: string } | null>(null);
+  const [form, setForm] = useState<RecordForm | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Explained | null>(null);
   const [done, setDone] = useState<ReportInfo | null>(null);
@@ -75,7 +77,7 @@ export function RecordControl({
           onSubmit={(e) => {
             e.preventDefault();
             void call(async () => {
-              await api.server(server.id).recordingStart(form.title, form.note);
+              await api.server(server.id).recordingStart(form.title, form.note, form.traffic);
               setForm(null);
               setDone(null);
             });
@@ -100,6 +102,17 @@ export function RecordControl({
               onChange={(e) => setForm({ ...form, note: e.target.value })}
             />
           </label>
+          <label
+            className="check"
+            title="Starts loaded traffic that is not running now (with its last rate) and stops it when the recording ends"
+          >
+            <input
+              type="checkbox"
+              checked={form.traffic}
+              onChange={(e) => setForm({ ...form, traffic: e.target.checked })}
+            />
+            Start loaded traffic now, stop it at the end
+          </label>
           <button type="submit" className="primary" disabled={busy}>
             Start recording
           </button>
@@ -113,7 +126,7 @@ export function RecordControl({
             type="button"
             disabled={!server.connected}
             title={server.connected ? undefined : "Connect the server first"}
-            onClick={() => setForm({ title: "", note: "" })}
+            onClick={() => setForm({ title: "", note: "", traffic: true })}
           >
             <span className="rec-dot" aria-hidden="true" /> Record test…
           </button>

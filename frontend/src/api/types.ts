@@ -155,6 +155,7 @@ export type ErrorCode =
   | "server_not_found"
   | "name_conflict"
   | "invalid_port_group"
+  | "invalid_import"
   | "server_mode"
   | "daemon_unreachable"
   | "daemon_error"
@@ -347,4 +348,10 @@ export interface ReportInfo {
   max_latency_us: number | null;
   total_errors: number;
   has_pdf: boolean;
+}
+
+/** Result of importing a server list (#35): names added and updated. */
+export interface ImportResult {
+  added: string[];
+  updated: string[];
 }

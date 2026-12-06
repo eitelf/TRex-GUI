@@ -153,6 +153,16 @@ export function installFakeBridge(
       state.servers = [...state.servers, created];
       return { status: 201, json: created };
     },
+    // server list import (#35): names already there are updated, the rest added
+    "POST /servers/import": (body) => {
+      const text = (body as { file: string }).file;
+      const names = [...text.matchAll(/name:\s*(.+)/g)].map((x) => x[1].trim());
+      const known = new Set(state.servers.map((x) => x.name.toLowerCase()));
+      const added = names.filter((n) => !known.has(n.toLowerCase()));
+      for (const n of added)
+        state.servers = [...state.servers, serverState({ id: `new${nextId++}`, name: n })];
+      return { json: { added, updated: names.filter((n) => known.has(n.toLowerCase())) } };
+    },
     "PUT /servers/:id": (body, id) => {
       state.servers = state.servers.map((x) => (x.id === id ? { ...x, ...(body as object) } : x));
       return { json: find(id) };
@@ -258,11 +268,17 @@ export function installFakeBridge(
     let path = url.replace(/^\/api/, "");
     let server: string | null = null;
     const m = path.match(/^\/servers\/([^/]+)(\/.*)?$/);
-    if (m) {
+    if (m && m[1] !== "import") {
       server = decodeURIComponent(m[1]);
       path = m[2] ?? "/servers/:id";
     }
-    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    // a file upload (#35) is recorded as { file: its text }
+    const body =
+      init?.body instanceof Blob
+        ? { file: await init.body.text() }
+        : init?.body
+          ? JSON.parse(String(init.body))
+          : undefined;
     calls.push({ method, path, server, body });
     const key = `${method} ${path}`;
     // per-port routes (#25): the handler gets the port number in the body as "port"

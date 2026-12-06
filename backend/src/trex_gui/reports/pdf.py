@@ -1,8 +1,9 @@
 """PDF test report (#31, D-028), rendered on the GUI server with ReportLab.
 
-Sections: summary, test setup (server, ports, groups, LLDP/CDP neighbors), traffic actions,
-results (loss and convergence per direction, outages, pg_id streams and latency, ASTF, port
-counters and link changes), charts, events, method.
+Layout (#32, D-029): a cover page (title band, verdict, key figures, the test at a glance,
+the note, contents), then every section on a page of its own: test setup (server, ports,
+groups, LLDP/CDP neighbors), traffic actions, loss and convergence (outages, charts), pg_id
+streams and latency, ASTF, port counters and link changes, events, method.
 
 Charts follow the UI's validated palette (D-020): colour follows the port, fixed order,
 legend always for >= 2 series plus direct end labels, one y-axis, recessive grid. Outage
@@ -26,13 +27,16 @@ from reportlab.lib.units import mm
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import (
+    Flowable,
     KeepTogether,
+    PageBreak,
     Paragraph,
     SimpleDocTemplate,
     Spacer,
     Table,
     TableStyle,
 )
+from reportlab.platypus.tableofcontents import TableOfContents
 
 from .. import __version__
 from .analysis import OUTAGE_RATIO
@@ -64,6 +68,10 @@ def text(s: object) -> str:
 SERIES = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"]
 OTHER = "#8a8f98"
 INK, MUTED, GRID, BAND = "#1f2328", "#59636e", "#e3e6ea", "#eef0f3"
+# page chrome (#32): a dark title band, the UI accent, soft fills for tiles and table heads
+COVER, ACCENT, TILE, HEAD, ZEBRA = "#14202e", "#2a78d6", "#f3f6fa", "#e9eef5", "#f8fafc"
+# status (reserved, never a series; always with words): good / critical
+GOOD, CRITICAL = "#0aac23", "#dc3c3d"
 
 
 def counter_rate(rec: Recording, port: int, field: str) -> list[tuple[float, float]]:
@@ -104,6 +112,23 @@ def fmt_us(v: float | None) -> str:
     return f"{v / 1000:.2f} ms" if v >= 1000 else f"{v:.0f} µs"
 
 
+def tile_ms(v: float | None) -> str:
+    """Short duration for a cover tile: 850 ms, 2.35 s, 0.42 ms."""
+    if v is None:
+        return "—"
+    if v >= 1000:
+        return f"{v / 1000:.2f} s"
+    return f"{v:.0f} ms" if v >= 10 else f"{v:.2f} ms"
+
+
+def tile_value(v: str) -> str:
+    """Tile markup: the number large, its unit smaller ("2.35 s")."""
+    num, _, unit = v.rpartition(" ")
+    if num and unit.isalpha():
+        return f'{text(num)}<font size="10"> {text(unit)}</font>'
+    return text(v)
+
+
 def fmt_rate(v: float) -> str:
     for div, unit in ((1e9, "G"), (1e6, "M"), (1e3, "k")):
         if abs(v) >= div:
@@ -129,61 +154,125 @@ def fmt_abs(t: float) -> str:
 
 # --- styles ---------------------------------------------------------------------------------
 def _styles() -> dict[str, ParagraphStyle]:
-    base = ParagraphStyle("base", fontName=FONT, fontSize=8.5, leading=11, textColor=INK)
+    base = ParagraphStyle("base", fontName=FONT, fontSize=8.5, leading=11.5, textColor=INK)
     return {
         "base": base,
-        "title": ParagraphStyle("title", base, fontName=FONT_BOLD, fontSize=17, leading=21),
-        "subtitle": ParagraphStyle("subtitle", base, fontSize=9.5, textColor=MUTED),
+        "cover_title": ParagraphStyle(
+            "cover_title", base, fontName=FONT_BOLD, fontSize=24, leading=29, textColor="#ffffff"
+        ),
+        "cover_kicker": ParagraphStyle(
+            "cover_kicker", base, fontName=FONT_BOLD, fontSize=8, leading=10, textColor="#9fc3ef"
+        ),
+        "cover_sub": ParagraphStyle(
+            "cover_sub", base, fontSize=9.5, leading=13, textColor="#d5dde7"
+        ),
         "h1": ParagraphStyle(
-            "h1",
-            base,
-            fontName=FONT_BOLD,
-            fontSize=12,
-            leading=15,
-            spaceBefore=10,
-            spaceAfter=4,
-            keepWithNext=1,
+            "h1", base, fontName=FONT_BOLD, fontSize=18, leading=22, spaceAfter=2, keepWithNext=1
+        ),
+        "kicker": ParagraphStyle(
+            "kicker", base, fontName=FONT_BOLD, fontSize=7.5, leading=9, textColor=ACCENT
         ),
         "h2": ParagraphStyle(
             "h2",
             base,
             fontName=FONT_BOLD,
-            fontSize=9.5,
-            leading=12,
-            spaceBefore=6,
-            spaceAfter=3,
+            fontSize=10.5,
+            leading=13,
+            spaceBefore=12,
+            spaceAfter=5,
             keepWithNext=1,
         ),
-        "muted": ParagraphStyle("muted", base, textColor=MUTED, fontSize=7.5, leading=9.5),
+        "muted": ParagraphStyle("muted", base, textColor=MUTED, fontSize=7.5, leading=10),
         "cell": ParagraphStyle("cell", base, fontSize=7.5, leading=9.5, alignment=TA_LEFT),
+        "head": ParagraphStyle(
+            "head", base, fontName=FONT_BOLD, fontSize=7, leading=9, textColor=MUTED
+        ),
+        "tile_value": ParagraphStyle(
+            "tile_value", base, fontName=FONT_BOLD, fontSize=17, leading=21
+        ),
+        "tile_label": ParagraphStyle("tile_label", base, fontSize=7, leading=9, textColor=MUTED),
+        "verdict": ParagraphStyle("verdict", base, fontName=FONT_BOLD, fontSize=11, leading=14),
+        "toc": ParagraphStyle("toc", base, fontSize=9.5, leading=17),
     }
 
 
-def _table(rows: list[list[object]], widths: list[float], num_cols: tuple[int, ...] = ()) -> Table:
+def _table(
+    rows: list[list[object]],
+    widths: list[float],
+    num_cols: tuple[int, ...] = (),
+    header: bool = True,
+) -> Table:
+    """Modern table: soft header band, zebra rows, no vertical rules. ``header=False``:
+    a key/value list (first column as labels)."""
     st = _styles()
     data = [
         [
-            Paragraph(f"<b>{text(c)}</b>" if r == 0 else text(c), st["cell"])
+            Paragraph(
+                text(c),
+                st["head" if (r == 0 if header else ci == 0) else "cell"],
+            )
             if not isinstance(c, Paragraph)
             else c
-            for c in row
+            for ci, c in enumerate(row)
         ]
         for r, row in enumerate(rows)
     ]
-    t = Table(data, colWidths=widths, repeatRows=1, hAlign="LEFT")
+    t = Table(data, colWidths=widths, repeatRows=1 if header else 0, hAlign="LEFT")
+    first = 1 if header else 0
     style = [
-        ("LINEBELOW", (0, 0), (-1, 0), 0.6, colors.HexColor(INK)),
-        ("LINEBELOW", (0, 1), (-1, -1), 0.25, colors.HexColor(GRID)),
-        ("VALIGN", (0, 0), (-1, -1), "TOP"),
-        ("TOPPADDING", (0, 0), (-1, -1), 2),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
-        ("LEFTPADDING", (0, 0), (-1, -1), 3),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 3),
+        ("ROWBACKGROUNDS", (0, first), (-1, -1), [colors.white, colors.HexColor(ZEBRA)]),
+        ("LINEBELOW", (0, -1), (-1, -1), 0.5, colors.HexColor(GRID)),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("TOPPADDING", (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ("LEFTPADDING", (0, 0), (-1, -1), 4),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 4),
     ]
+    if header:
+        style.append(("BACKGROUND", (0, 0), (-1, 0), colors.HexColor(HEAD)))
     for c in num_cols:
         style.append(("ALIGN", (c, 0), (c, -1), "RIGHT"))
     t.setStyle(TableStyle(style))
     return t
+
+
+class _Section(Flowable):
+    """A section head on a new page: small accent number, large title, accent rule.
+    Reports itself to the contents list on the cover."""
+
+    def __init__(self, number: int, title: str) -> None:
+        super().__init__()
+        self.number, self.title = number, title
+
+    def wrap(self, avail_w: float, avail_h: float) -> tuple[float, float]:
+        self.width = avail_w
+        return avail_w, 44
+
+    def draw(self) -> None:
+        c = self.canv
+        c.setFillColor(colors.HexColor(ACCENT))
+        c.setFont(FONT_BOLD, 8)
+        c.drawString(0, 34, f"SECTION {self.number:02d}")
+        c.setFillColor(colors.HexColor(INK))
+        c.setFont(FONT_BOLD, 18)
+        c.drawString(0, 12, plain(self.title))
+        c.setStrokeColor(colors.HexColor(ACCENT))
+        c.setLineWidth(2)
+        c.line(0, 2, 28, 2)
+        c.setStrokeColor(colors.HexColor(GRID))
+        c.setLineWidth(0.5)
+        c.line(30, 2, self.width, 2)
+
+
+def plain(s: object) -> str:
+    """text() for the canvas: no Paragraph escaping."""
+    return text(s).replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+
+
+class _ReportDoc(SimpleDocTemplate):
+    def afterFlowable(self, flowable: object) -> None:  # noqa: N802 (ReportLab API)
+        if isinstance(flowable, _Section):
+            self.notify("TOCEntry", (0, f"{flowable.number:02d}   {flowable.title}", self.page))
 
 
 # --- charts --------------------------------------------------------------------------------
@@ -344,22 +433,25 @@ METHOD = (
 
 
 # --- the report -----------------------------------------------------------------------------
+COVER_BAND = 78 * mm
+
+
 def render(rec: Recording, a: Analysis) -> bytes:
     st = _styles()
     buf = BytesIO()
-    doc = SimpleDocTemplate(
+    doc = _ReportDoc(
         buf,
         pagesize=A4,
         leftMargin=18 * mm,
         rightMargin=18 * mm,
-        topMargin=16 * mm,
-        bottomMargin=16 * mm,
+        topMargin=22 * mm,
+        bottomMargin=18 * mm,
         title=rec.title,
         author="TRex GUI",
         subject=f"TRex test report: {rec.setup.server_name}",
         creator=f"TRex GUI {__version__}",
     )
-    W = doc.width
+    W = doc.width - 12  # the frame keeps 6 pt padding on each side
     t0 = rec.started_at
     t1 = rec.stopped_at or (rec.samples[-1].t if rec.samples else t0)
     info = rec.setup.info
@@ -367,41 +459,132 @@ def render(rec: Recording, a: Analysis) -> bytes:
         {p for s in rec.samples for p in s.stats.ports}
     )
     out: list[object] = []
+    numbers = iter(range(1, 100))
 
-    # header
-    out.append(Paragraph(text(rec.title), st["title"]))
-    out.append(
-        Paragraph(
-            text(
-                f"TRex test report · {rec.setup.server_name} · {fmt_abs(t0)} – "
-                f"{datetime.fromtimestamp(t1).astimezone().strftime('%H:%M:%S')} "
-                f"({a.duration_s:.0f} s)"
-            ),
-            st["subtitle"],
-        )
-    )
-    if rec.note:
-        out.append(Spacer(1, 3))
-        out.append(Paragraph(text(rec.note), st["base"]))
+    def section(title: str) -> None:
+        out.append(PageBreak())
+        out.append(_Section(next(numbers), title))
+        out.append(Spacer(1, 10))
 
-    # summary
+    # --- cover: the title band is drawn by the page template (below) ---------------------------
     outages = sum(len(d.outages) for d in a.directions)
-    out.append(Paragraph("Summary", st["h1"]))
-    summary = [
-        ["Result", "Value"],
-        ["Lost packets (all directions)", fmt_int(a.total_lost)],
-        ["Outages detected", str(outages)],
-        ["Longest convergence (loss-derived)", fmt_ms(a.longest_convergence_ms or None)],
-        ["Max latency", fmt_us(a.max_latency_us)],
-        ["Errors (port + ASTF counters)", fmt_int(a.total_errors)],
+    out.append(Spacer(1, COVER_BAND - doc.topMargin + 8 * mm))
+    clean = not a.total_lost and not a.total_errors and not outages
+    if clean:
+        verdict = "Clean run: no packet loss, no errors"
+    else:
+        parts = []
+        if a.total_lost:
+            parts.append(f"{fmt_int(a.total_lost)} packets lost")
+        if outages:
+            parts.append(f"{outages} outage{'s' if outages != 1 else ''}")
+        if a.longest_convergence_ms:
+            parts.append(f"longest convergence {fmt_ms(a.longest_convergence_ms)}")
+        if a.total_errors:
+            parts.append(f"{fmt_int(a.total_errors)} errors")
+        verdict = "Check: " + ", ".join(parts)
+    banner = Table(
+        [[Paragraph(text(verdict), st["verdict"])]],
+        colWidths=[W],
+        style=TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor(TILE)),
+                ("LINEBEFORE", (0, 0), (0, -1), 4, colors.HexColor(GOOD if clean else CRITICAL)),
+                ("TOPPADDING", (0, 0), (-1, -1), 9),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 9),
+                ("LEFTPADDING", (0, 0), (-1, -1), 12),
+            ]
+        ),
+    )
+    out.append(banner)
+    out.append(Spacer(1, 6 * mm))
+
+    kpis = [
+        ("Lost packets", fmt_int(a.total_lost)),
+        ("Outages", str(outages)),
+        ("Longest convergence", tile_ms(a.longest_convergence_ms or None)),
+        ("Max latency", tile_ms(a.max_latency_us / 1000 if a.max_latency_us else None)),
+        ("Errors", fmt_int(a.total_errors)),
+    ]
+    gap = 3 * mm
+    tile_w = (W - gap * (len(kpis) - 1)) / len(kpis)
+    cells, widths = [], []
+    for i, (label, value) in enumerate(kpis):
+        if i:
+            cells.append("")
+            widths.append(gap)
+        cells.append(
+            [
+                Paragraph(tile_value(value), st["tile_value"]),
+                Paragraph(text(label), st["tile_label"]),
+            ]
+        )
+        widths.append(tile_w)
+    tile_style = [
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("TOPPADDING", (0, 0), (-1, -1), 10),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 10),
+        ("LEFTPADDING", (0, 0), (-1, -1), 9),
+    ]
+    for c in range(0, len(cells), 2):
+        tile_style += [
+            ("BACKGROUND", (c, 0), (c, 0), colors.HexColor(TILE)),
+            ("LINEABOVE", (c, 0), (c, 0), 2, colors.HexColor(ACCENT)),
+        ]
+    out.append(Table([cells], colWidths=widths, style=TableStyle(tile_style), hAlign="LEFT"))
+
+    out.append(Paragraph("The test at a glance", st["h2"]))
+    glance = [
+        ["Server", f"{rec.setup.server_name} ({rec.setup.host}:{rec.setup.sync_port})"],
+        [
+            "TRex",
+            " · ".join(
+                x
+                for x in (
+                    info.version if info else None,
+                    {"STL": "Stateless (STL)", "ASTF": "Advanced Stateful (ASTF)"}.get(
+                        info.mode, info.mode
+                    )
+                    if info
+                    else None,
+                    f"{info.port_count} ports" if info else None,
+                )
+                if x
+            )
+            or "—",
+        ],
+        ["Recorded", f"{fmt_abs(t0)} – {_local(t1).strftime('%H:%M:%S')}"],
         ["Duration / samples", f"{a.duration_s:.0f} s / {a.samples}"],
+        ["Directions measured", str(len(a.directions))],
+        ["User", rec.setup.username],
     ]
     if a.counter_resets:
-        summary.append(["Counters cleared during the test", str(a.counter_resets)])
-    out.append(_table(summary, [W * 0.55, W * 0.45], (1,)))
+        glance.append(["Counters cleared during the test", str(a.counter_resets)])
+    out.append(_table(glance, [W * 0.3, W * 0.7], header=False))
+    if rec.note:
+        out.append(Paragraph("Note", st["h2"]))
+        out.append(
+            Table(
+                [[Paragraph(text(rec.note), st["base"])]],
+                colWidths=[W],
+                style=TableStyle(
+                    [
+                        ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor(TILE)),
+                        ("LEFTPADDING", (0, 0), (-1, -1), 10),
+                        ("TOPPADDING", (0, 0), (-1, -1), 7),
+                        ("BOTTOMPADDING", (0, 0), (-1, -1), 7),
+                    ]
+                ),
+            )
+        )
+    out.append(Paragraph("Contents", st["h2"]))
+    toc = TableOfContents()
+    toc.levelStyles = [st["toc"]]
+    toc.dotsMinLevel = 0
+    out.append(toc)
 
-    # setup
-    out.append(Paragraph("Test setup", st["h1"]))
+    # --- setup -----------------------------------------------------------------------------
+    section("Test setup")
     out.append(
         _table(
             [
@@ -472,7 +655,7 @@ def render(rec: Recording, a: Analysis) -> bytes:
         out.append(_table(rows, [W * x for x in (0.06, 0.08, 0.17, 0.14, 0.17, 0.13, 0.25)]))
 
     # traffic actions
-    out.append(Paragraph("Traffic", st["h1"]))
+    section("Traffic")
     if rec.actions:
         rows = [["Time", "Action", "Details"]]
         for act in rec.actions:
@@ -491,7 +674,7 @@ def render(rec: Recording, a: Analysis) -> bytes:
         )
 
     # results: loss and convergence per direction
-    out.append(Paragraph("Loss and convergence", st["h1"]))
+    section("Loss and convergence")
     if a.directions:
         rows = [["Direction", "Sent", "Received", "Lost", "Loss", "Outages", "Convergence"]]
         for dr in a.directions:
@@ -508,7 +691,9 @@ def render(rec: Recording, a: Analysis) -> bytes:
             )
         out.append(
             _table(
-                rows, [W * x for x in (0.3, 0.13, 0.13, 0.11, 0.1, 0.08, 0.15)], (1, 2, 3, 4, 5, 6)
+                rows,
+                [W * x for x in (0.26, 0.13, 0.13, 0.11, 0.11, 0.11, 0.15)],
+                (1, 2, 3, 4, 5, 6),
             )
         )
         outage_rows = [["Direction", "From", "To", "Window", "Lost", "Send rate", "Convergence"]]
@@ -577,9 +762,7 @@ def render(rec: Recording, a: Analysis) -> bytes:
 
     # pg_id streams
     if a.streams:
-        out.append(
-            Paragraph("Streams with statistics (pg_id): flow counters and latency", st["h1"])
-        )
+        section("Streams (pg_id): flow counters and latency")
         rows = [
             [
                 "pg_id",
@@ -591,7 +774,7 @@ def render(rec: Recording, a: Analysis) -> bytes:
                 "Avg",
                 "Max",
                 "Jitter",
-                "Dropped",
+                "Drops",
                 "Out of order",
                 "Dup",
             ]
@@ -620,7 +803,7 @@ def render(rec: Recording, a: Analysis) -> bytes:
                 rows,
                 [
                     W * x
-                    for x in (0.06, 0.09, 0.09, 0.08, 0.1, 0.07, 0.07, 0.1, 0.07, 0.08, 0.1, 0.06)
+                    for x in (0.07, 0.1, 0.1, 0.11, 0.09, 0.06, 0.06, 0.09, 0.07, 0.08, 0.1, 0.07)
                 ],
                 tuple(range(1, 12)),
             )
@@ -657,7 +840,7 @@ def render(rec: Recording, a: Analysis) -> bytes:
 
     # ASTF
     if a.astf:
-        out.append(Paragraph("ASTF flows", st["h1"]))
+        section("ASTF flows")
         rows = [
             ["Result", "Value"],
             ["Connections opened (client)", fmt_int(a.astf.client_connects)],
@@ -671,7 +854,7 @@ def render(rec: Recording, a: Analysis) -> bytes:
 
     # ports
     if a.ports:
-        out.append(Paragraph("Port counters during the test", st["h1"]))
+        section("Port counters")
         rows = [
             [
                 "Port",
@@ -723,7 +906,7 @@ def render(rec: Recording, a: Analysis) -> bytes:
             )
 
     # events
-    out.append(Paragraph("Events during the test", st["h1"]))
+    section("Events")
     if rec.events:
         rows = [["Time", "Severity", "Source", "Message"]]
         for e in rec.events[-300:]:
@@ -735,7 +918,7 @@ def render(rec: Recording, a: Analysis) -> bytes:
         out.append(Paragraph("No events.", st["muted"]))
 
     # method
-    out.append(Paragraph("Method", st["h1"]))
+    section("Method")
     out.append(
         Paragraph(
             text(
@@ -746,20 +929,58 @@ def render(rec: Recording, a: Analysis) -> bytes:
         )
     )
 
-    def footer(canvas, doc_) -> None:
+    def cover(canvas, doc_) -> None:
+        pw, ph = A4
         canvas.saveState()
+        canvas.setFillColor(colors.HexColor(COVER))
+        canvas.rect(0, ph - COVER_BAND, pw, COVER_BAND, stroke=0, fill=1)
+        canvas.setFillColor(colors.HexColor(ACCENT))
+        canvas.rect(0, ph - COVER_BAND, pw, 2.2 * mm, stroke=0, fill=1)
+        x, w = (doc_.leftMargin + 6), doc_.width - 12
+        y = ph - 18 * mm
+        k = Paragraph("TREX TEST REPORT", st["cover_kicker"])
+        _, h = k.wrap(w, 20 * mm)
+        k.drawOn(canvas, x, y - h)
+        y -= h + 4 * mm
+        t = Paragraph(text(rec.title or "Untitled test"), st["cover_title"])
+        _, h = t.wrap(w, 30 * mm)
+        t.drawOn(canvas, x, y - h)
+        y -= h + 4 * mm
+        sub = Paragraph(
+            text(f"{rec.setup.server_name} · {fmt_abs(t0)} · {a.duration_s:.0f} s"),
+            st["cover_sub"],
+        )
+        _, h = sub.wrap(w, 20 * mm)
+        sub.drawOn(canvas, x, y - h)
+        _footer(canvas, doc_)
+        canvas.restoreState()
+
+    def later(canvas, doc_) -> None:
+        pw, ph = A4
+        canvas.saveState()
+        canvas.setFillColor(colors.HexColor(ACCENT))
+        canvas.rect(0, ph - 3 * mm, pw, 3 * mm, stroke=0, fill=1)
+        canvas.setFont(FONT_BOLD, 7)
+        canvas.setFillColor(colors.HexColor(INK))
+        canvas.drawString((doc_.leftMargin + 6), ph - 11 * mm, "TREX TEST REPORT")
+        canvas.setFont(FONT, 7)
+        canvas.setFillColor(colors.HexColor(MUTED))
+        canvas.drawRightString(pw - doc_.rightMargin - 6, ph - 11 * mm, plain(rec.title)[:90])
+        canvas.setStrokeColor(colors.HexColor(GRID))
+        canvas.setLineWidth(0.5)
+        canvas.line((doc_.leftMargin + 6), ph - 13 * mm, pw - doc_.rightMargin - 6, ph - 13 * mm)
+        _footer(canvas, doc_)
+        canvas.restoreState()
+
+    def _footer(canvas, doc_) -> None:
         canvas.setFont(FONT, 7)
         canvas.setFillColor(colors.HexColor(MUTED))
         canvas.drawString(
-            doc_.leftMargin,
+            (doc_.leftMargin + 6),
             9 * mm,
-            text(f"{rec.title} · {rec.setup.server_name}")
-            .replace("&amp;", "&")
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")[:110],
+            plain(f"{rec.setup.server_name} · TRex GUI {__version__}")[:110],
         )
-        canvas.drawRightString(A4[0] - doc_.rightMargin, 9 * mm, f"Page {doc_.page}")
-        canvas.restoreState()
+        canvas.drawRightString(A4[0] - doc_.rightMargin - 6, 9 * mm, f"Page {doc_.page}")
 
-    doc.build(out, onFirstPage=footer, onLaterPages=footer)
+    doc.multiBuild(out, onFirstPage=cover, onLaterPages=later)
     return buf.getvalue()

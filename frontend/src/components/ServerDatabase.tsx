@@ -8,6 +8,7 @@ import { explainError, type Explained } from "../lib/errors";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ErrorBanner } from "./ErrorBanner";
 import { ServerForm } from "./ServerForm";
+import { ServerListFile } from "./ServerListFile";
 
 interface Props {
   servers: ServerState[];
@@ -117,6 +118,7 @@ export function ServerDatabase({ servers, shown, onChanged, onConnected, onFaile
       <section className="card" aria-label="Server database">
         <div className="card-head">
           <h2>Servers</h2>
+          <ServerListFile onChanged={onChanged} />
           <button
             type="button"
             className="primary"

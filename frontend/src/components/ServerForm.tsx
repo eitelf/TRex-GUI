@@ -18,7 +18,7 @@ export const EMPTY_ENTRY: ServerEntryIn = {
 /** Defaults when "TRex daemon" is ticked (#30). */
 export const DEFAULT_DAEMON: DaemonSettings = {
   port: 8090,
-  mode: "STL",
+  mode: "ASTF", // default mode (#34)
   cfg: null,
   cores: null,
   software: false,

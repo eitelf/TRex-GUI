@@ -137,6 +137,25 @@ time. The list is stored by the GUI server (`servers.json` in the data directory
 using this GUI sees the same servers. Every page shows **one server** by default; pick which
 one in the header. Tick **Multiple servers** to show several side by side (D-019).
 
+**Moving the server list:** *Export YAML* / *Export JSON* on the Server page download the
+list (addresses, ports, user, daemon settings, port groups and port names; no ids). *Import…*
+reads such a file (YAML or JSON) into this or another GUI. Entries are merged by name:
+known names are updated, new ones added, none deleted. If any entry is invalid, nothing
+changes and the error names the entry (D-030). API: `GET /api/servers/export?format=yaml`,
+`POST /api/servers/import` with the file as the body. Example:
+
+```yaml
+format: trex-gui-servers
+version: 1
+servers:
+  - name: Lab A
+    host: 10.0.0.5
+    sync_port: 4501
+    async_port: 4500
+    username: trex-gui
+    daemon: {port: 8090, mode: ASTF, cores: 2, software: false}
+```
+
 **Pages:** the UI has four pages: **Server** (server database, connect, server info), **Traffic Profile** (ports,
 port groups, profile library, start/stop per group), **Telemetry** (in separate cards: server totals, rates over time with one colored line per port, per-port counters in small TX/RX tables, per-stream pg_id statistics) and
 **Logs** (events and errors). Bookmark them as `http://<host>/#/traffic` etc.
@@ -188,7 +207,7 @@ connections, active flows, bytes, errors and drops) and *Latency (ASTF)* (D-025)
 cores, software mode and more TRex arguments there. The Server page then shows TRex's
 state (*Stopped*, *Running · STL*, *Running · ASTF*, *Daemon unreachable*) and offers:
 
-- **Start STL** / **Start ASTF**: start TRex in that mode, then connect;
+- **Start ASTF** / **Start STL**: start TRex in that mode, then connect (ASTF is the default, D-032);
 - **Stop TRex**: shuts TRex down for everyone, after asking;
 - **TRex log**: TRex's own output.
 
@@ -198,9 +217,13 @@ as described in *TRex daemon on the TRex host* below (D-027).
 **Test reports (PDF):** to document a test, click **Record test…** on the Traffic Profile or
 Telemetry page, then give it a name and a note (e.g. "unplug port 1 after ~30 s"). Run the
 test, for example pull a cable while traffic runs, and click **Stop and create report**.
+With *Start loaded traffic now, stop it at the end* (on by default), the recording starts
+the loaded profile on your ports if it is not running yet (STL with the last rate used,
+ASTF with the last start options) and stops the traffic when you end it (D-031).
 The GUI server samples the server every second while recording, also with no browser open.
 It then renders a PDF that is kept on the **Reports** page for everyone (download, delete;
-API: `/api/reports`). The report contains:
+API: `/api/reports`). The cover shows the verdict (clean run or what to check), the key
+figures and the contents; every section starts on a new page (D-029). The report contains:
 
 - the setup: server, TRex version and mode, ports with names, groups and roles, LLDP/CDP
   neighbors;
@@ -251,7 +274,7 @@ python scripts/trex_demo.py down     # stop and remove (settings and certificate
 ```
 
 Open **http://127.0.0.1/**. The Server page already lists **TRex-Demo (this container)**.
-TRex is stopped at first: click **Start STL** or **Start ASTF** (about 10 s under
+TRex is stopped at first: click **Start ASTF** (the default) or **Start STL** (about 10 s under
 emulation; the GUI connects by itself). Example profiles are under `/opt/trex/stl/` (e.g. `/opt/trex/stl/udp_1pkt_simple.py`).
 Your own profiles go into `docker/demo/profiles/` and appear as `/profiles/<file>`.
 

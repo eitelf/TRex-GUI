@@ -69,6 +69,12 @@ class PortGroupError(TrexGuiError):
     code = "invalid_port_group"
 
 
+class InvalidImportError(TrexGuiError):
+    """A server list to import is not valid YAML/JSON or has invalid entries (#35)."""
+
+    code = "invalid_import"
+
+
 class ServerModeError(TrexGuiError):
     """The server runs another TRex mode than the client asked for (STL vs ASTF, #8). The
     session manager catches it and connects with the matching adapter."""

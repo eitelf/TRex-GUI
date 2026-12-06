@@ -716,3 +716,86 @@ Status values: `Accepted` · `Proposed` (awaiting user confirmation) · `Superse
 - **Rejected:** browser-only export (the browser holds only 10 minutes and loses it when
   the tab closes; no archive); recording each traffic run automatically (setup actions
   between runs would be lost); a heavy charting stack (matplotlib) for the PDF.
+
+## D-029 — Modern PDF report layout, one section per page (#32)
+- **Date:** 2026-12-06 · **Status:** Accepted (user: a modern design, every section starts
+  on a new page). Refines the PDF part of D-028.
+- **Cover page:** a dark title band (kicker, test name, server, start, duration). Below it:
+  - a **verdict banner**: "Clean run: no packet loss, no errors" or "Check: N packets
+    lost, M outages, longest convergence …". A status colour (good/critical, reserved, D-020)
+    on its left edge, always with the words, never colour alone;
+  - **key-figure tiles**: lost packets, outages, longest convergence, max latency, errors.
+    The tiles are neutral (accent top line); the number is large, its unit smaller;
+  - *The test at a glance* (server, TRex version/mode/ports, recorded from-to, duration and
+    samples, directions, user, counter resets), the **note**, and the **contents** with
+    page numbers (ReportLab `TableOfContents`, `multiBuild`).
+- **Sections:** each starts with a page break and a head with "SECTION 0n", the title and an
+  accent rule: Test setup, Traffic, Loss and convergence, Streams (pg_id), ASTF flows, Port
+  counters, Events, Method. Sections without content (no streams, no ASTF) are left out and
+  the numbers close up.
+- **Pages after the cover:** an accent strip, "TREX TEST REPORT" and the test name at the top;
+  server, GUI version and page number at the bottom.
+- **Tables:** a soft header band, zebra rows, no vertical rules; key/value lists without a
+  header row. Header text in normal case (upper case broke narrow columns).
+- **Charts:** unchanged (D-028).
+- **Rejected:** the old continuous flow (sections split across pages); a coloured tile per
+  value (status colours stay reserved for the verdict, with words).
+
+## D-030 — Server list import/export as YAML or JSON (#35)
+- **Date:** 2026-12-06 · **Status:** Accepted (user: importable/exportable in standards like
+  YAML/JSON)
+- **Export:** `GET /api/servers/export?format=yaml|json` (attachment
+  `trex-gui-servers.yaml|json`). The document is
+  `{format: trex-gui-servers, version: 1, servers: [...]}`. Each entry holds what the user
+  set up: name, host, ports, user, timeout, daemon settings, port groups, port settings. It
+  leaves out this GUI's id and timestamps, so the file can go to another GUI.
+- **Import:** `POST /api/servers/import`, the file as the body. One parser for both,
+  `yaml.safe_load` (JSON is YAML), at most 1 MiB. Also accepted: a bare list of entries.
+  - Every entry is validated first with the same models as the API, including the daemon
+    argument check (D-027) and the port group rules. If anything fails, **nothing changes**:
+    422 `invalid_import` names the entry and the field, e.g.
+    `entry 1 ('A'): daemon.extra_args: …`. Names twice in the file, another `format`, or a
+    newer `version` are rejected too.
+  - **Merge by name** (case-insensitive): an entry with a known name updates that server
+    (its id stays, so the reports and the open pages still match); new names are added;
+    **nothing is deleted**. Port groups and port settings change only if the file has them.
+  - The result lists the added and updated names and is logged as an event.
+- **UI:** *Export YAML*, *Export JSON* and *Import…* (file picker) next to *Add server* on
+  the Server page; a line shows what was added and updated; errors are explained.
+- **Dependency:** PyYAML (MIT), `safe_load` only (no object construction).
+- **Rejected:** replacing the whole list on import (loses servers not in the file);
+  importing ids (they would clash between GUIs); CSV (no nesting for daemon settings and
+  port groups).
+
+## D-031 — A recording starts the loaded traffic and stops it at the end (#33)
+- **Date:** 2026-12-06 · **Status:** Accepted (user: start the stream when recording starts,
+  if not already running; stop it when the recording ends). Extends D-028.
+- `POST /api/servers/{id}/recording` takes `traffic` (default **true**). With it:
+  - **Start:** ports this GUI owns that have a profile loaded but are not transmitting are
+    started.
+    - STL: each port with the multiplier it was last started with (or changed to) from this
+      GUI, else the profile's own rate ("1"). The remembered rate belongs to the loaded
+      profile: loading a profile, removing the streams or resetting the port forgets it
+      (live e2e: a rate from an earlier profile was refused by one with a 500 pps minimum).
+    - ASTF: the loaded profile with the last ASTF start options, continuous
+      (`duration=-1`), when all ports are loaded.
+    - Traffic that is already running is left alone. The actions go into the report
+      ("Started traffic (recording)") and the event log; "no loaded traffic to start" is
+      logged too.
+  - **Stop:** before the final readings (D-028), this GUI's transmitting or paused ports are
+    stopped ("Stopped traffic (recording ended)"). Then the two settle readings follow, so
+    the report holds the full run including the drain. Also when the recording ends because
+    the server disconnects (then without a stop).
+- **UI:** the Record form has *Start loaded traffic now, stop it at the end*, on by default.
+  Unticked, the recording only watches (the D-028 behaviour).
+- **Rejected:** loading a profile at record time (which one is the user's choice, on the
+  Traffic Profile page); stopping traffic another client started (ports this GUI owns
+  only).
+
+## D-032 — ASTF is the default mode (#34)
+- **Date:** 2026-12-06 · **Status:** Accepted (user: ASTF mode should be default).
+  Refines D-027.
+- `DaemonSettings.mode` defaults to **ASTF**, and so does the server form. *Start ASTF* is
+  the first and primary start button. The demo container seeds its entry with ASTF.
+- The connect itself still detects the running mode (D-025): STL servers keep working.
+- Existing entries keep their stored mode. The demo entry was switched to ASTF once.

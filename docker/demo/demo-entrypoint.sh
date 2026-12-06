@@ -10,7 +10,7 @@ CFG=/etc/trex_cfg.yaml
 [ "${TREX_PORTS:-4}" = "4" ] && CFG=/etc/trex_cfg_4.yaml
 # the server entry for this container, with its daemon (added when missing, or filled in)
 if [ -z "${TREX_GUI_SEED_SERVERS:-}" ]; then
-  export TREX_GUI_SEED_SERVERS="TRex-Demo (this container)=127.0.0.1|daemon=8090,mode=STL,cfg=${CFG},cores=1,software"
+  export TREX_GUI_SEED_SERVERS="TRex-Demo (this container)=127.0.0.1|daemon=8090,mode=ASTF,cfg=${CFG},cores=1,software"
 fi
 mkdir -p /var/log/trex
 ./trex_daemon_server start-live &

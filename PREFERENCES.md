@@ -57,6 +57,13 @@ silently drifting.
 - **TRex start/stop from the GUI via TRex's daemon** (#30, 2026-12-02): the mode (STL or
   ASTF) is chosen in the GUI. TRex-Demo is one TRex switched from the GUI (no second
   ASTF container).
+- **ASTF is the default mode** (#34, 2026-12-06) for starting TRex and in the server form.
+- **Recording drives the traffic** (#33, 2026-12-06): starting a recording starts loaded
+  traffic that is not running; ending it stops the traffic (a checkbox, on by default).
+- **PDF reports look modern** (#32, 2026-12-06): a cover with the verdict and key figures;
+  **every section starts on a new page**.
+- **Server list import/export** in standard formats, **YAML and JSON** (#35, 2026-12-06);
+  import merges by name and never deletes.
 - **TRex-Demo runs 4 ports** so groups and parallel profiles can be tried (2026-12-01).
 
 ## Testing depth

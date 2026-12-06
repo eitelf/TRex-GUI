@@ -37,7 +37,7 @@ class DaemonSettings(BaseModel):
     """How the GUI starts TRex on this server through its daemon."""
 
     port: int = Field(8090, ge=1, le=65535, description="trex_daemon_server JSON-RPC port")
-    mode: Mode = Field("STL", description="default mode for Start")
+    mode: Mode = Field("ASTF", description="default mode for Start (ASTF, #34)")
     cfg: str | None = Field(
         None, max_length=255, description="TRex config file on the TRex host (--cfg)"
     )
