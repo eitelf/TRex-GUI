@@ -1,12 +1,23 @@
 # TRex-GUI
 
-An API-first web GUI for [Cisco TRex](https://github.com/cisco-system-traffic-generator/trex-core)
-in Stateless (STL) and Advanced Stateful (ASTF) mode.
+TRex-GUI is a web GUI for [Cisco TRex](https://github.com/cisco-system-traffic-generator/trex-core).
+It controls TRex in Stateless (STL) mode and in Advanced Stateful (ASTF) mode.
 
-> **Status:** MVP in progress. Done: adapter layer, bridge API, Docker test server, and the UI
-> for connecting, ports, STL traffic control, live telemetry (incl. pg_id latency) and the event
-> log, port groups, LLDP/CDP neighbors. See the
+> **Status:** The project is in development. For the current work, refer to the
 > [issues](https://github.com/eitelf/TRex-GUI/issues).
+
+The GUI has these functions:
+
+- It keeps a list of TRex servers and connects to one or more of them.
+- It acquires and releases ports, and it controls port groups.
+- It starts, changes and stops STL and ASTF traffic.
+- It shows live telemetry, which includes pg_id latency.
+- It shows LLDP/CDP neighbors and an event log.
+- It starts and stops TRex with the TRex daemon.
+- It records tests and makes PDF reports.
+- It compares its clock with an NTP or PTP time reference.
+
+This document uses ASD-STE100 Simplified Technical English (D-037).
 
 ## Architecture
 
@@ -16,46 +27,54 @@ Browser UI (React/TS) ──REST/WebSocket──► Bridge (Python/FastAPI)
                                                 └─ FakeTrexAdapter (tests/demo)
 ```
 
-- **API-only:** TRex is controlled only through the official client's `@client_api` methods.
-  There's no CLI scraping, and tests enforce this ([DECISIONS.md](DECISIONS.md) D-001).
-- **A web application:** use it from any current browser on any OS. The GUI server (the
-  bridge) runs on **Linux**, next to or near TRex, which is Linux-only itself (D-024).
-- Decisions are logged in [DECISIONS.md](DECISIONS.md) and preferences in
-  [PREFERENCES.md](PREFERENCES.md).
+- **API only:** The GUI controls TRex only with the `@client_api` methods of the official
+  TRex client. The GUI does not read CLI output. Tests make sure of this (D-001).
+- **Web application:** You can use the GUI in a current browser on all operating systems.
+  The GUI server (the bridge) runs on **Linux**, near TRex. TRex also runs only on Linux
+  (D-024).
+- [DECISIONS.md](DECISIONS.md) records the decisions. [PREFERENCES.md](PREFERENCES.md)
+  records the preferences.
 
 ## Prerequisites
 
-A Linux host (Ubuntu 22.04/24.04 or similar) with:
+You must have a Linux host (Ubuntu 22.04, Ubuntu 24.04 or a similar distribution) with these
+items:
 
-- Python ≥ 3.10 (distro package);
-- Node.js LTS, only to build or develop the UI (distro package or nvm);
+- Python 3.10 or higher (the distribution package).
+- Node.js LTS (the distribution package or nvm). Node.js is necessary only to build or to
+  develop the UI.
 - Docker Engine, for the TRex test server and TRex-Demo.
 
 ## Backend
+
+To install the backend and to run the unit tests, do these commands:
 
 ```sh
 cd backend
 python -m venv .venv
 source .venv/bin/activate
 python -m pip install --prefer-binary -e ".[dev,trex]"
-python -m pytest              # unit tests; no server needed
+python -m pytest              # unit tests; a TRex server is not necessary
 ```
 
 ### The TRex client
 
-The GUI uses the Python client that ships with every TRex release. It isn't vendored in this
-repo (D-005). Set `TREX_CLIENT_PATH` to one of these:
+The GUI uses the Python client that is in each TRex release. This repository does not
+contain the client (D-005). Set `TREX_CLIENT_PATH` to one of these directories:
 
-- a TRex release directory (e.g. `v3.08/`);
-- the client fetched by `python scripts/fetch_trex_client.py`. It downloads TRex v3.08, extracts the client plus the example profiles (about 26 MB) into
-  `trex-release/v3.08`, and prints the path to set;
-- or the client exported from the test image with
-  `python scripts/trex_test_server.py export-client` (`.trex-client/`).
+- A TRex release directory, for example `v3.08/`.
+- The directory from `python scripts/fetch_trex_client.py`. This script downloads TRex
+  v3.08. It extracts the client and the example profiles (approximately 26 MB) into
+  `trex-release/v3.08`. Then it shows the path to set.
+- The directory `.trex-client/`. To make it, export the client from the test image with
+  `python scripts/trex_test_server.py export-client`.
 
-TRex's own patched scapy is used (D-017); only its vendored `pyzmq` is replaced by the pip
-package from the `[trex]` extra.
+The GUI uses the scapy version that TRex supplies with its own changes (D-017). The GUI
+replaces only the `pyzmq` package of TRex. The `[trex]` extra installs `pyzmq` from pip.
 
 ## Test server (Docker) and integration tests
+
+To start the test server and to run the integration tests, do these commands:
 
 ```sh
 python scripts/trex_test_server.py build
@@ -70,78 +89,132 @@ python -m pytest -m integration tests/integration
 python ../scripts/trex_test_server.py stop
 ```
 
-A 4-port server (pairs 0↔1 and 2↔3) for the port-group tests (#21) runs next to it:
-`python scripts/trex_test_server.py start --name trex-gui-server4 --rpc-port 24501
---async-port 24500 --ports 4`, then set `TREX_SERVER4=127.0.0.1:24501:24500` (integration)
-and `E2E_TREX4=127.0.0.1:24501:24500` (e2e).
+The port-group tests (#21) use a second test server with 4 ports. Its port pairs are 0↔1
+and 2↔3. This server runs together with the first server:
 
-See [docker/trex-server/README.md](docker/trex-server/README.md). On ARM64 hosts the image
-runs under x86_64 emulation, and `start` sets that up.
+1. Start the server with `python scripts/trex_test_server.py start --name trex-gui-server4
+   --rpc-port 24501 --async-port 24500 --ports 4`.
+2. For the integration tests, set `TREX_SERVER4=127.0.0.1:24501:24500`.
+3. For the e2e tests, set `E2E_TREX4=127.0.0.1:24501:24500`.
+
+For more data, refer to [docker/trex-server/README.md](docker/trex-server/README.md). On
+ARM64 hosts, the image runs with x86_64 emulation. The `start` command sets up the emulation.
 
 ## Frontend
+
+To install the UI and to do the checks, do these commands:
 
 ```sh
 cd frontend
 npm ci
-npm run dev        # http://127.0.0.1:5173, proxies /api to the bridge
+npm run dev        # http://127.0.0.1:5173; sends /api to the bridge
 npm test && npm run lint && npm run typecheck && npm run build
 ```
 
-Browser end-to-end tests (real browser, bridge and TRex; start the Docker test server first):
+The end-to-end tests use a real browser, the bridge and TRex. Start the Docker test server
+before you run them:
 
 ```sh
-npx playwright install chromium   # once
+npx playwright install chromium   # do this one time
 export E2E_TREX_HOST=127.0.0.1 E2E_PYTHON=../backend/.venv/bin/python TREX_CLIENT_PATH=../.trex-client
 npm run build && npm run e2e
 ```
 
-## Running the GUI
+## Run the GUI
 
 ```sh
-cd frontend && npm ci && npm run build && cd ..   # build the UI once
-trex-gui --demo                                   # simulated TRex, no server needed
-trex-gui --client-path <TRex release dir>         # real TRex; connect from the UI
+cd frontend && npm ci && npm run build && cd ..   # build the UI one time
+trex-gui --demo                                   # simulated TRex; a TRex server is not necessary
+trex-gui --client-path <TRex release dir>         # real TRex; connect to it in the UI
 ```
 
-By default the GUI listens on **all interfaces, port 80** (`http://<host>/`, API docs at
-`/api/docs`). There's **no login**; it's meant for a trusted lab network (D-015). Common
-options (each also settable as an environment variable, see `trex-gui --help`):
+By default, the GUI listens on **all interfaces, port 80** (`http://<host>/`). The API
+documentation is at `/api/docs`.
 
-| Option | Env variable | Default | Meaning |
+> **WARNING:** The GUI has no login. Use the GUI only on a trusted lab network (D-015).
+
+> **NOTE:** On Linux, only root can use ports 80 and 443. Use the systemd service (refer to
+> [Install and run on Linux](#install-and-run-on-linux)). For a quick test, use a port
+> above 1023, for example `trex-gui --port 8080`.
+
+You can set each option on the command line or as an environment variable. For all the
+options, refer to `trex-gui --help`.
+
+| Option | Environment variable | Default | Function |
 |---|---|---|---|
-| `--host` | `TREX_GUI_HOST` | `0.0.0.0` | bind address (`127.0.0.1` = this machine only, `::` = IPv6) |
-| `--port` | `TREX_GUI_PORT` | `80` | HTTP port; with HTTPS it only redirects (`0` disables it) |
-| `--https` | `TREX_GUI_HTTPS=1` | off | serve the GUI over HTTPS |
-| `--https-port` | `TREX_GUI_HTTPS_PORT` | `443` | HTTPS port |
-| `--tls-cert`, `--tls-key` | `TREX_GUI_TLS_CERT`, `TREX_GUI_TLS_KEY` | self-signed | custom PEM certificate (chain) and key; implies `--https` |
-| `--tls-san` | `TREX_GUI_TLS_SAN` | host names | extra names/IPs for the self-signed certificate |
-| `--data-dir` | `TREX_GUI_DATA_DIR` | `~/.local/share/trex-gui` (service: `/var/lib/trex-gui`) | server database (`servers.json`) and the self-signed certificate |
-| `--seed-server` | `TREX_GUI_SEED_SERVERS` | — | `NAME=HOST[:RPC[:ASYNC]]` added when no server of that name exists |
-| `--client-path` | `TREX_CLIENT_PATH` | — | TRex release directory (Python client) |
-| `--profile-dir` | `TREX_GUI_PROFILE_DIRS` | — | extra profile folders for the profile library (repeatable; env: `:`/`;`-separated) |
-| `--demo` | `TREX_GUI_DEMO=1` | off | simulated TRex |
+| `--host` | `TREX_GUI_HOST` | `0.0.0.0` | The address that the GUI listens on. `127.0.0.1` = only this computer. `::` = IPv6. |
+| `--port` | `TREX_GUI_PORT` | `80` | The HTTP port. With HTTPS, this port only sends browsers to HTTPS. `0` disables the port. |
+| `--https` | `TREX_GUI_HTTPS=1` | off | Use HTTPS. |
+| `--https-port` | `TREX_GUI_HTTPS_PORT` | `443` | The HTTPS port. |
+| `--tls-cert`, `--tls-key` | `TREX_GUI_TLS_CERT`, `TREX_GUI_TLS_KEY` | self-signed | Your PEM certificate (chain) and key. These options also set `--https`. |
+| `--tls-san` | `TREX_GUI_TLS_SAN` | host names | More names and IP addresses for the self-signed certificate. |
+| `--data-dir` | `TREX_GUI_DATA_DIR` | `~/.local/share/trex-gui` (service: `/var/lib/trex-gui`) | The directory for the server database (`servers.json`), the reports, the time reference and the self-signed certificate. |
+| `--seed-server` | `TREX_GUI_SEED_SERVERS` | — | `NAME=HOST[:RPC[:ASYNC]]`. The GUI adds this server if no server has this name. |
+| `--client-path` | `TREX_CLIENT_PATH` | — | The TRex release directory (Python client). |
+| `--profile-dir` | `TREX_GUI_PROFILE_DIRS` | — | More profile directories for the profile library. You can use this option more than one time. In the environment variable, put `:` or `;` between the directories. |
+| `--demo` | `TREX_GUI_DEMO=1` | off | Use a simulated TRex. |
 
-**HTTPS:** `trex-gui --https` serves `https://<host>/` and redirects `http://<host>/` to it.
-Without `--tls-cert/--tls-key`, a **self-signed certificate** is generated on first start and
-reused. It covers localhost, 127.0.0.1, ::1 and the host name; add more names with
-`--tls-san`. Browsers show a warning for it once. For a trusted certificate, pass your own:
+### HTTPS
+
+With `trex-gui --https`, the GUI uses `https://<host>/`. It sends browsers from
+`http://<host>/` to this address.
+
+If you do not set `--tls-cert` and `--tls-key`, the GUI makes a **self-signed certificate**
+at the first start. It uses this certificate again at each start. The certificate is for
+localhost, 127.0.0.1, ::1 and the host name. To add more names, use `--tls-san`. Browsers
+show a warning for this certificate one time.
+
+To use a trusted certificate, give your certificate and your key:
 
 ```sh
 trex-gui --tls-cert /path/fullchain.pem --tls-key /path/privkey.pem
 ```
 
-**Servers and the central dashboard:** the **Server** page keeps a database of TRex servers.
-Each has a name you choose, an address, ports, a user and when it was last connected. You can
-add, edit and delete entries (deleting asks first), and connect several servers at the same
-time. The list is stored by the GUI server (`servers.json` in the data directory), so everyone
-using this GUI sees the same servers. Every page shows **one server** by default; pick which
-one in the header. Tick **Multiple servers** to show several side by side (D-019).
+## Use the GUI
 
-**Moving the server list:** *Export YAML* / *Export JSON* on the Server page download the
-list (addresses, ports, user, daemon settings, port groups and port names; no ids). *Import…*
-reads such a file (YAML or JSON) into this or another GUI. Entries are merged by name:
-known names are updated, new ones added, none deleted. If any entry is invalid, nothing
-changes and the error names the entry (D-030). API: `GET /api/servers/export?format=yaml`,
+### Pages
+
+The UI has five pages:
+
+- **Server:** the server database, the connection and the server data.
+- **Traffic Profile:** the ports, the port groups, the profile library, and the start and
+  stop of each group.
+- **Telemetry:** separate cards for these data:
+  - the server totals;
+  - the rates over time, with one line in a different color for each port;
+  - the port counters, in small TX/RX tables;
+  - the pg_id statistics of each stream.
+- **Logs:** the events and the errors.
+- **Reports:** the PDF test reports.
+
+You can bookmark each page, for example `http://<host>/#/traffic`.
+
+### Servers and the dashboard
+
+The **Server** page has a database of TRex servers. Each entry has a name, an address, ports,
+a user and the time of the last connection. You can add, edit and delete entries. Before the
+GUI deletes an entry, it asks you. You can connect to more than one server at the same time.
+
+The GUI server keeps the list in `servers.json` in the data directory. Thus all users of this
+GUI see the same servers.
+
+By default, each page shows **one server**. Select this server in the header. To show more
+servers side by side, select **Multiple servers** (D-019).
+
+### Export and import the server list
+
+To copy the server list to a different GUI, use these buttons on the Server page:
+
+- *Export YAML* and *Export JSON* download the list. The list contains the addresses, the
+  ports, the user, the daemon settings, the port groups and the port names. It does not
+  contain the IDs.
+- *Import…* reads a YAML or JSON file of this type into this GUI.
+
+The import merges the entries by name. It updates the entries with a known name and adds the
+entries with a new name. It does not delete entries. If one entry is not valid, the import
+changes nothing. The error message gives the name of that entry (D-030).
+
+The API has the same functions: `GET /api/servers/export?format=yaml`, and
 `POST /api/servers/import` with the file as the body. Example:
 
 ```yaml
@@ -156,166 +229,231 @@ servers:
     daemon: {port: 8090, mode: ASTF, cores: 2, software: false}
 ```
 
-**Pages:** the UI has four pages: **Server** (server database, connect, server info), **Traffic Profile** (ports,
-port groups, profile library, start/stop per group), **Telemetry** (in separate cards: server totals, rates over time with one colored line per port, per-port counters in small TX/RX tables, per-stream pg_id statistics) and
-**Logs** (events and errors). Bookmark them as `http://<host>/#/traffic` etc.
+### Port groups
 
-**Port groups:** TRex always tests on pairs of ports: a **source** port that sends and a
-**destination** port that receives. Traffic therefore runs on **port groups**, never on a
-single port. Each server starts with TRex's pairs (0↔1, 2↔3, …). On the Traffic Profile page
-you can **Edit groups**:
+TRex always tests with pairs of ports. A **source** port sends the traffic and a
+**destination** port receives it. Thus traffic always runs on a **port group**, not on one
+port. Each server starts with the pairs of TRex (0↔1, 2↔3 and more).
 
-- A group holds one or more pairs (source → destination, paired in the order you list them).
-  The editor never lets a group lose its last pair, so source and destination counts always
-  match.
-- Choose **both directions** (the default) or **source → destination only**.
-- A port belongs to one group at most.
+To change the groups, click **Edit groups** on the Traffic Profile page:
 
-Each group gets its own traffic card and runs one profile, so a server with 4 or more ports
-can run different profiles on different groups at once. The profile is loaded "forward" on
-the sources and "reverse" on the destinations. The ports table shows each port's group and
-role. Groups are stored per server, with its entry on the GUI server (D-021, D-022).
+- A group has one or more pairs (source → destination). The editor makes the pairs in the
+  sequence of your list. You cannot remove the last pair of a group. Thus a group always has
+  the same number of sources and destinations.
+- Select **both directions** (the default) or **source → destination only**.
+- A port can be in only one group.
 
-**Port names and neighbors (LLDP/CDP):** in the ports table you can **Rename** a port (for
-example "to DUT eth1"). The name is shown wherever ports are listed and is stored per
-server. Tick a port's **Neighbor (LLDP/CDP)** switch to see what is connected to it: the
-port listens for LLDP and CDP and advertises itself (port number and name, the server's
-name) every 30 s. A *Neighbors* table lists the details (system, port, management address,
-capabilities, platform). Discovery needs the port to be owned by this GUI. It runs TRex's
-filtered service mode, so test traffic keeps running, but the discovery frames show up in
-the port counters (D-023). This works on STL and ASTF servers. On ASTF, TRex switches
-this mode for all ports at once, so it stays on until the last port's switch is off
-(D-026).
+Each group has its own traffic card and runs one profile. Thus a server with 4 or more ports
+can run different profiles on different groups at the same time. The GUI loads the profile
+"forward" on the sources and "reverse" on the destinations. The ports table shows the group
+and the role of each port. The GUI server keeps the groups in the entry of each server
+(D-021, D-022).
 
-**ASTF (Advanced Stateful):** a TRex server runs either STL or ASTF. The GUI tells them apart
-on connect, with nothing to set per server, and shows the mode in the header. On an ASTF
-server the Traffic Profile page shows one *ASTF* card for the whole server. You:
+### Port names and neighbors (LLDP/CDP)
 
-- load one profile (the library then lists only ASTF profiles, e.g. TRex's `astf/`
-  examples);
-- start it with a multiplier (a factor on the profile's connections per second), a
-  duration, a latency rate and the *no close* / IPv6 options;
-- change the rate while it runs, then stop and clear the profile.
+To give a port a name (for example "to DUT eth1"), click **Rename** in the ports table. The
+GUI shows this name in all port lists. It keeps the name for each server.
 
-ASTF works on the whole server: TRex acquires and releases all ports together, so on an ASTF
-server the port table has no checkboxes. Use *Acquire all*, *Force acquire all…* and
-*Release all* (D-033).
+To see the device that is connected to a port, set the **Neighbor (LLDP/CDP)** switch of the
+port to on. The port then listens for LLDP and CDP. Every 30 s, the port also sends its port
+number, its port name and the server name. The *Neighbors* table shows the data: system,
+port, management address, capabilities and platform.
 
-There is no pause in ASTF. TRex runs the client side of every flow on the even ports and
-the server side on the odd ports. Telemetry adds *Flows (ASTF)* (client vs server
-connections, active flows, bytes, errors and drops) and *Latency (ASTF)* (D-025).
+> **NOTE:** This function operates only on ports that this GUI owns. It uses the filtered
+> service mode of TRex (D-023). Thus the test traffic continues, but the port counters also
+> count the discovery frames.
 
-**Starting and stopping TRex (daemon):** a server entry can say that TRex's own daemon,
-`trex_daemon_server` (part of every TRex release, port 8090), runs on its host. Tick
-*TRex daemon runs on this host* in the entry. You can set the default mode, config file,
-cores, software mode and more TRex arguments there. The Server page then shows TRex's
-state (*Stopped*, *Running · STL*, *Running · ASTF*, *Daemon unreachable*) and offers:
+This function operates on STL and ASTF servers. On ASTF, TRex sets this mode for all ports
+together. Thus the mode stays on until you set the switch of the last port to off (D-026).
 
-- **Start ASTF** / **Start STL**: start TRex in that mode, then connect (ASTF is the default, D-032);
-- **Stop TRex**: shuts TRex down for everyone, after asking;
-- **TRex log**: TRex's own output.
+### ASTF (Advanced Stateful)
 
-So a server can be saved and managed while TRex is down. Set the daemon up on the TRex host
-as described in *TRex daemon on the TRex host* below (D-027).
+A TRex server runs in STL mode or in ASTF mode. The GUI finds the mode when it connects. You
+do not set the mode for each server. The header shows the mode.
 
-**Test reports (PDF):** to document a test, click **Record test…** on the Traffic Profile or
-Telemetry page, then give it a name and a note (e.g. "unplug port 1 after ~30 s"). Run the
-test, for example pull a cable while traffic runs, and click **Stop and create report**.
-With *Start loaded traffic now, stop it at the end* (on by default), the recording starts
-the loaded profile on your ports if it is not running yet (STL with the last rate used,
-ASTF with the last start options) and stops the traffic when you end it (D-031).
-The GUI server samples the server every second while recording, also with no browser open.
-It then renders a PDF that is kept on the **Reports** page for everyone (download, delete;
-API: `/api/reports`). The cover shows the verdict (clean run or what to check), the key
-figures and the contents; every section starts on a new page (D-029). The report contains:
+On an ASTF server, the Traffic Profile page shows one *ASTF* card for the full server. On this
+card, you can do these steps:
 
-- the setup: server, TRex version and mode, ports with names, groups and roles, LLDP/CDP
-  neighbors;
-- the traffic actions with their parameters (profile and tunables, start/rate/stop);
-- per direction, packets sent, received and lost, and the **outages**: when they happened,
-  the lost packets and the **convergence time**. That time is loss-derived (RFC 6412:
-  lost packets ÷ send rate), so it has millisecond resolution although samples are taken
-  once a second;
-- per pg_id stream, the exact loss plus min/avg/max latency, jitter and sequence errors;
-- rate and latency charts with the outages marked, port counters and errors, link
-  changes, and the events.
+- Load one profile. The library then shows only ASTF profiles, for example the `astf/`
+  examples of TRex.
+- Start the profile with a multiplier, a duration, a latency rate and the *no close* and IPv6
+  options. The multiplier is a factor for the connections per second of the profile.
+- Change the rate while the traffic runs.
+- Stop the traffic and remove the profile.
 
-Losses are counted from the port groups (source -> destination). Streams with flow or
-latency statistics (pg_id) give the most precise results (D-028).
+> **NOTE:** In ASTF mode, TRex acquires and releases all ports together. Thus the ports table
+> has no checkboxes on an ASTF server. Use *Acquire all*, *Force acquire all…* and
+> *Release all* (D-033).
 
-**Stopping traffic:** the red **Stop traffic** button in the header is active on every page
-whenever any port on the TRex server is sending, whoever started it (this GUI, the TRex
-console, another GUI or a script). TRex only lets a port's owner stop it, so for traffic
-started elsewhere the GUI asks first, then takes those ports over, stops them and releases
-them again (D-018).
+ASTF has no pause function. TRex runs the client side of each flow on the even ports and the
+server side on the odd ports. Telemetry shows two more cards (D-025):
 
-**Profile library:** the Traffic panel lists TRex's bundled example profiles (`stl/` of the
-TRex release in `TREX_CLIENT_PATH`: 113 in v3.08), plus your own folders from
-`--profile-dir`. You can search, see each profile's description and tunables, and insert
-their defaults. Profiles are listed without running them; any other path can still be typed
-in. 108 of the 113 v3.08 examples load on a plain 2-port setup; the rest need TPG, WLC or
-NIC features (D-017).
+- *Flows (ASTF)*: the client and server connections, the active flows, the bytes, the errors
+  and the drops.
+- *Latency (ASTF)*.
 
-Ports 80/443 need root rights on Linux: use the systemd service
-below, or pick unprivileged ports for a quick try: `trex-gui --port 8080`.
+### Start and stop TRex (daemon)
+
+The TRex daemon `trex_daemon_server` is part of each TRex release. It uses port 8090. When the
+daemon runs on the host of a server, the GUI can start and stop TRex on that host.
+
+To use the daemon, select *TRex daemon runs on this host* in the server entry. In the entry,
+you can also set the default mode, the config file, the cores, the software mode and more
+TRex arguments.
+
+The Server page then shows the TRex state: *Stopped*, *Running · STL*, *Running · ASTF* or
+*Daemon unreachable*. It also shows these buttons:
+
+- **Start ASTF** and **Start STL** start TRex in that mode. Then the GUI connects. ASTF is
+  the default (D-032).
+- **Stop TRex** stops TRex for all users. The GUI asks you before it stops TRex.
+- **TRex log** shows the output of TRex.
+
+Thus you can keep and manage a server in the GUI when TRex does not run. To install the
+daemon, refer to [TRex daemon on the TRex host](#trex-daemon-on-the-trex-host) (D-027).
+
+### Test reports (PDF)
+
+To record a test, do these steps:
+
+1. On the Traffic Profile page or on the Telemetry page, click **Record test…**.
+2. Type a name and a note, for example "disconnect the cable of port 1 after 30 s".
+3. Do the test. For example, disconnect a cable while the traffic runs.
+4. Click **Stop and create report**.
+
+The option *Start loaded traffic now, stop it at the end* is on by default. With this option,
+the recording starts the loaded profile on your ports if the profile does not run yet. STL
+uses the last rate. ASTF uses the last start options. When you stop the recording, the GUI
+stops the traffic (D-031).
+
+During the recording, the GUI server reads the counters of the server one time each second.
+It also does this when no browser is open. At the end, it makes a PDF. The **Reports** page
+keeps the PDF for all users. On this page, you can download and delete the reports (API:
+`/api/reports`).
+
+The cover shows the result (a clean run or the items to examine), the key values and the
+table of contents. Each section starts on a new page (D-029). The report contains:
+
+- The setup: the server, the TRex version and mode, the ports with their names, groups and
+  roles, and the LLDP/CDP neighbors.
+- The traffic actions and their parameters (the profile and its tunables, the start, the rate
+  and the stop).
+- For each direction, the packets that TRex sent, received and lost.
+- For each direction, the **outages**: the time, the lost packets and the **convergence
+  time**. The GUI calculates the convergence time from the loss (RFC 6412: lost packets ÷
+  send rate). Thus the resolution is one millisecond, although the GUI reads the counters
+  only one time each second.
+- For each pg_id stream: the exact loss, the minimum, average and maximum latency, the jitter
+  and the sequence errors.
+- Rate and latency charts that show the outages, the port counters and errors, and the link
+  changes.
+- The events between the start and the end of the recording (D-035).
+- The time reference, if you set one (D-036).
+
+The GUI counts the losses from the port groups (source → destination). Streams with flow or
+latency statistics (pg_id) give the most accurate results (D-028).
+
+### Stop the traffic
+
+The red **Stop traffic** button is in the header of each page. The button is active when a
+port of the TRex server sends traffic. It is not important which program started the traffic:
+this GUI, the TRex console, a different GUI or a script.
+
+TRex lets only the owner of a port stop the port. If a different program started the
+traffic, the GUI asks you first. Then the GUI takes the ports, stops them and releases them
+again (D-018).
+
+### Profile library
+
+The Traffic panel shows the example profiles of TRex. These profiles are in the `stl/`
+directory of the TRex release in `TREX_CLIENT_PATH` (113 profiles in v3.08). The panel also
+shows the profiles in your directories from `--profile-dir`.
+
+You can search the profiles. For each profile, you can see the description and the tunables,
+and you can insert their default values. The GUI does not run a profile to show it in the
+list. You can also type a different path.
+
+On a usual setup with 2 ports, 108 of the 113 v3.08 examples load. The other examples use
+TPG, WLC or NIC functions that this setup does not have (D-017).
 
 ## Local demo container (TRex-Demo)
 
-A permanent all-in-one container for testing and demos on your own machine. It runs TRex
-v3.08 with **4 ports** (0↔1 and 2↔3 looped to each other, so you can try port groups and
-run different profiles at the same time), TRex's **daemon** (`trex_daemon_server`) **and**
-the GUI, already set up to use that TRex. You start and stop TRex from the GUI and choose
-**STL or ASTF** each time (D-027). After ASTF traffic, the emulated port link can replay
-old frames (counters move while idle, old LLDP/CDP neighbors come back); stopping and
-starting TRex from the GUI clears it (D-026).
-It restarts on its own after a crash, a Docker restart or a reboot (D-016).
+TRex-Demo is a permanent container for tests and demonstrations on your computer. It
+contains these items:
+
+- TRex v3.08 with **4 ports**. The pairs 0↔1 and 2↔3 are connected. Thus you can try port
+  groups and run different profiles at the same time.
+- The TRex daemon (`trex_daemon_server`).
+- The GUI, with the settings for this TRex.
+
+You start and stop TRex in the GUI. Each time, you select **STL** or **ASTF** (D-027). The
+container starts again automatically after a crash, a Docker restart or a reboot (D-016).
+
+> **NOTE:** After ASTF traffic, the emulated port link can send old frames again. Thus the
+> counters can change when no traffic runs, and old LLDP/CDP neighbors can show again. To
+> clear this, stop TRex and start it again in the GUI (D-026).
 
 ```sh
-python scripts/trex_demo.py up       # first run builds the images (~10 min), then starts
+python scripts/trex_demo.py up       # the first run builds the images (approximately 10 min), then starts them
 python scripts/trex_demo.py status   # health and URLs
 python scripts/trex_demo.py logs
-python scripts/trex_demo.py down     # stop and remove (settings and certificate are kept)
+python scripts/trex_demo.py down     # stop and remove (the settings and the certificate stay)
 ```
 
-Open **http://127.0.0.1/**. The Server page already lists **TRex-Demo (this container)**.
-TRex is stopped at first: click **Start ASTF** (the default) or **Start STL** (about 10 s under
-emulation; the GUI connects by itself). Example profiles are under `/opt/trex/stl/` (e.g. `/opt/trex/stl/udp_1pkt_simple.py`).
-Your own profiles go into `docker/demo/profiles/` and appear as `/profiles/<file>`.
+To use the demo, do these steps:
 
-- **Settings:** copy `docker/demo/.env.example` to `docker/demo/.env`, then run `up` again.
-  The settings are the bind address (default `127.0.0.1` = this machine only; `0.0.0.0` to
-  show it on your network, with no login), the ports, HTTPS with a self-signed certificate,
-  the profile folder and the number of TRex ports (`TREX_DEMO_PORTS=4` or `2`).
-- **Starts with the computer:** in Docker Desktop, enable *Settings → General → Start Docker
-  Desktop when you sign in*. On ARM64 machines the `TRex-Demo-binfmt` helper container
-  restores x86_64 emulation after every Docker start.
-- **Local tools and tests** can use the demo's TRex at `127.0.0.1:4501`. With 4 ports it
-  serves the port-group tests (`TREX_SERVER4=127.0.0.1:4501:4500`); the 2-port tests need
-  `TREX_DEMO_PORTS=2` or the test server (`scripts/trex_test_server.py`). The demo uses the
-  same host ports as the test server, so run only one of them on 4501 at a time.
-- **After pulling new code:** `python scripts/trex_demo.py rebuild`.
+1. Open **http://127.0.0.1/**. The Server page shows the entry **TRex-Demo (this
+   container)**. At first, TRex is stopped.
+2. Click **Start ASTF** (the default) or **Start STL**. Under emulation, TRex starts in
+   approximately 10 s. Then the GUI connects automatically.
+3. Load a profile. The example profiles are in `/opt/trex/stl/`, for example
+   `/opt/trex/stl/udp_1pkt_simple.py`.
+
+Put your own profiles in `docker/demo/profiles/`. The GUI shows them as `/profiles/<file>`.
+
+- **Settings:** Copy `docker/demo/.env.example` to `docker/demo/.env`. Change the settings,
+  then do `up` again. These are the settings:
+  - The bind address. With the default `127.0.0.1`, only this computer has access. With
+    `0.0.0.0`, the GUI is available on your network, without a login.
+  - The ports.
+  - HTTPS with a self-signed certificate.
+  - The profile directory.
+  - The number of TRex ports (`TREX_DEMO_PORTS=4` or `2`).
+- **Start with the computer:** In Docker Desktop, set *Settings → General → Start Docker
+  Desktop when you sign in* to on. On ARM64 computers, the `TRex-Demo-binfmt` helper container
+  sets up the x86_64 emulation again after each Docker start.
+- **Local tools and tests:** They can use the TRex of the demo at `127.0.0.1:4501`. With 4
+  ports, the demo is applicable to the port-group tests (`TREX_SERVER4=127.0.0.1:4501:4500`).
+  For the tests with 2 ports, set `TREX_DEMO_PORTS=2` or use the test server
+  (`scripts/trex_test_server.py`).
+- **Host ports:** The demo and the test server use the same host ports. Thus run only one of
+  them on port 4501 at a time.
+- **New code:** After you get new code, do `python scripts/trex_demo.py rebuild`.
 
 ## Install and run on Linux
 
-Tested on Ubuntu 24.04. Other systemd distributions (Debian 12, RHEL/Rocky 9, …) work the
-same way, with their own package manager. The GUI runs as a **systemd service** under an
-unprivileged `trex-gui` user. It gets only the capability to bind ports 80/443, and it starts
-at boot.
+These instructions are tested on Ubuntu 24.04. Other distributions with systemd (Debian 12,
+RHEL/Rocky 9 and more) use the same procedure with their own package manager.
 
-**1. Prerequisites:** Python ≥ 3.10 with venv, git, curl, and Node.js ≥ 20. Node is only
-needed to build the UI; you can also build `frontend/dist` on another machine and copy it.
+The GUI runs as a **systemd service** with the user `trex-gui`. This user has no root
+permissions. It has only the permission to use ports 80 and 443. The service starts when the
+computer starts.
+
+**Step 1. Install the prerequisites:** Python 3.10 or higher with venv, git, curl and
+Node.js 20 or higher. Node.js is necessary only to build the UI. You can also build
+`frontend/dist` on a different computer and copy it.
 
 ```sh
 sudo apt update
 sudo apt install -y python3 python3-venv git curl ca-certificates
-# Node.js 22 LTS (the distribution's nodejs package is too old on Ubuntu 22.04/24.04)
+# Node.js 22 LTS (on Ubuntu 22.04 and 24.04, the nodejs package of the distribution is too old)
 curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
 sudo apt install -y nodejs
 ```
 
-**2. TRex Python client.** If TRex runs on this host, use its release directory (e.g.
-`/opt/trex/v3.08`). Otherwise download the release and extract only the client and the
-example profiles (`stl/`, shown in the GUI's profile library):
+**Step 2. Get the TRex Python client:** If TRex runs on this host, use its release directory
+(for example `/opt/trex/v3.08`). If not, download the release. Extract only the client and
+the example profiles (`stl/`). The profile library of the GUI shows these profiles.
 
 ```sh
 sudo mkdir -p /opt/trex && cd /opt/trex
@@ -324,7 +462,7 @@ sudo tar -xzf v3.08.tar.gz v3.08/automation/trex_control_plane/interactive v3.08
 sudo rm v3.08.tar.gz
 ```
 
-**3. Service user and code:**
+**Step 3. Make the service user and get the code:**
 
 ```sh
 sudo useradd --system --home-dir /opt/trex-gui --shell /usr/sbin/nologin trex-gui
@@ -332,10 +470,10 @@ sudo mkdir -p /opt/trex-gui
 sudo git clone https://github.com/eitelf/TRex-GUI.git /opt/trex-gui/src
 ```
 
-(The repository is private: git asks for credentials. A GitHub personal access token with
-read access works as the password.)
+> **NOTE:** The repository is private. Thus git asks for credentials. As the password, use a
+> GitHub personal access token with read access.
 
-**4. Build the UI and install the GUI into a virtual environment:**
+**Step 4. Build the UI and install the GUI in a virtual environment:**
 
 ```sh
 cd /opt/trex-gui/src/frontend
@@ -344,8 +482,9 @@ sudo python3 -m venv /opt/trex-gui/venv
 sudo /opt/trex-gui/venv/bin/pip install --prefer-binary "/opt/trex-gui/src/backend[trex]"
 ```
 
-**5. Configure:** the defaults are port 80 on all interfaces, the TRex client in
-`/opt/trex/v3.08`, and HTTP only. Edit the file to change them, e.g. to enable HTTPS.
+**Step 5. Configure the GUI:** The defaults are port 80 on all interfaces, the TRex client in
+`/opt/trex/v3.08`, and HTTP only. To change them, edit the file. For example, you can enable
+HTTPS in this file.
 
 ```sh
 sudo install -d -m 755 /etc/trex-gui
@@ -353,26 +492,30 @@ sudo install -m 644 /opt/trex-gui/src/deploy/linux/trex-gui.env /etc/trex-gui/tr
 sudoedit /etc/trex-gui/trex-gui.env
 ```
 
-**6. Install and start the service:**
+**Step 6. Install and start the service:**
 
 ```sh
 sudo install -m 644 /opt/trex-gui/src/deploy/linux/trex-gui.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now trex-gui
-systemctl status trex-gui          # should be "active (running)"
-journalctl -u trex-gui -f          # logs (shows the URL and certificate details)
+systemctl status trex-gui          # the status must be "active (running)"
+journalctl -u trex-gui -f          # logs (they show the URL and the certificate data)
 ```
 
-Open `http://<server>/` in a browser. If a firewall is active, allow the ports:
-`sudo ufw allow 80,443/tcp`, or on RHEL `sudo firewall-cmd --permanent --add-service={http,https} && sudo firewall-cmd --reload`.
+Open `http://<server>/` in a browser. If a firewall is active, open the ports:
+`sudo ufw allow 80,443/tcp`. On RHEL, use
+`sudo firewall-cmd --permanent --add-service={http,https} && sudo firewall-cmd --reload`.
 
-**HTTPS on 443:** set `TREX_GUI_HTTPS=1` in `/etc/trex-gui/trex-gui.env`, then
-`sudo systemctl restart trex-gui`. The self-signed certificate is created in
-`/var/lib/trex-gui/`. For your own certificate, also set `TREX_GUI_TLS_CERT` and
-`TREX_GUI_TLS_KEY`, and make the key readable by the service:
-`sudo chown root:trex-gui privkey.pem && sudo chmod 640 privkey.pem`.
+### HTTPS on port 443
 
-**Update:**
+1. In `/etc/trex-gui/trex-gui.env`, set `TREX_GUI_HTTPS=1`.
+2. Do `sudo systemctl restart trex-gui`.
+
+The GUI makes the self-signed certificate in `/var/lib/trex-gui/`. To use your own
+certificate, also set `TREX_GUI_TLS_CERT` and `TREX_GUI_TLS_KEY`. Then give the service
+permission to read the key: `sudo chown root:trex-gui privkey.pem && sudo chmod 640 privkey.pem`.
+
+### Update
 
 ```sh
 cd /opt/trex-gui/src && sudo git pull
@@ -381,11 +524,17 @@ sudo /opt/trex-gui/venv/bin/pip install --prefer-binary "/opt/trex-gui/src/backe
 sudo systemctl restart trex-gui
 ```
 
-**Run without systemd** (a quick test as your own user): create a venv and install as in
-step 4, then run `.venv/bin/trex-gui --port 8080 --client-path /opt/trex/v3.08`. Port 80
-needs the service, root, or `sudo setcap cap_net_bind_service=+ep "$(readlink -f .venv/bin/python)"`.
+### Run without systemd
 
-**Uninstall:**
+For a quick test with your own user, do these steps:
+
+1. Make a venv and install the GUI as in step 4.
+2. Do `.venv/bin/trex-gui --port 8080 --client-path /opt/trex/v3.08`.
+
+To use port 80, use the service or root. Alternatively, give Python the permission:
+`sudo setcap cap_net_bind_service=+ep "$(readlink -f .venv/bin/python)"`.
+
+### Uninstall
 
 ```sh
 sudo systemctl disable --now trex-gui
@@ -395,14 +544,16 @@ sudo rm -rf /opt/trex-gui /etc/trex-gui /var/lib/trex-gui && sudo userdel trex-g
 
 ## TRex daemon on the TRex host
 
-To start and stop TRex from the GUI, run TRex's daemon on each TRex host. It's part of the
-TRex release: `trex_daemon_server`, JSON-RPC on port 8090, runs as root because TRex needs
-it. Example for a release in `/opt/trex/v3.08`:
+To start and stop TRex in the GUI, run the TRex daemon on each TRex host. The daemon
+`trex_daemon_server` is part of the TRex release. It uses JSON-RPC on port 8090. It runs as
+root because TRex must have root permissions.
+
+This example is for a release in `/opt/trex/v3.08`:
 
 ```sh
 sudo tee /etc/systemd/system/trex-daemon.service >/dev/null <<'EOF'
 [Unit]
-Description=TRex daemon (starts/stops TRex for the TRex GUI)
+Description=TRex daemon (starts and stops TRex for the TRex GUI)
 After=network-online.target
 
 [Service]
@@ -417,37 +568,44 @@ EOF
 sudo systemctl daemon-reload && sudo systemctl enable --now trex-daemon
 ```
 
-Open port 8090 only to the GUI server. The daemon has no authentication, like TRex's own
-RPC ports. In the GUI, edit the server entry and tick *TRex daemon runs on this host*. The
-GUI only sends start options that consist of letters, digits and `_ = . , : / @ + -`.
+> **WARNING:** The daemon has no authentication, the same as the RPC ports of TRex. Open port
+> 8090 only for the GUI server.
+
+In the GUI, edit the server entry and select *TRex daemon runs on this host*. The GUI sends
+only start options with letters, digits and these characters: `_ = . , : / @ + -`.
 
 ## Time reference (NTP/PTP)
 
-Every time in the logs and reports comes from the GUI server's clock. To match them with the
-logs of switches and DUTs, set a reference on the **Server** page under *Time reference*
-(D-036):
+All times in the logs and the reports come from the clock of the GUI server. To compare them
+with the logs of switches and DUTs, set a time reference. On the **Server** page, use
+*Time reference* (D-036).
 
-- **NTP server:** the GUI queries it every minute (and at the start and end of each
-  recording), measures how far its own clock is off, and shows reference times. The
-  Logs page says *Time (NTP)*, and reports state the offset and list events with a
-  millisecond clock. Firewalls must let UDP 123 through from the GUI server.
-- **PTP:** let linuxptp keep the GUI host's clock in PTP time, and the GUI reports ptp4l's
-  state (grandmaster, port state, offset to the master). For example:
+- **NTP server:** The GUI sends a query to the NTP server every minute, and at the start and
+  the end of each recording. It measures the difference between its clock and the NTP clock
+  (the offset). Then it shows the reference times. The Logs page shows *Time (NTP)*. The
+  reports show the offset, and they show the event times with milliseconds.
+
+  > **NOTE:** The firewalls must allow UDP port 123 from the GUI server to the NTP server.
+
+- **PTP:** Use linuxptp to keep the clock of the GUI host on PTP time. The GUI shows the
+  state of ptp4l: the grandmaster, the port state and the offset to the master. Example:
 
   ```bash
   sudo apt install linuxptp
-  sudo ptp4l -i eth0 -2 -s &           # follow the grandmaster (hardware timestamping)
-  sudo phc2sys -s eth0 -c CLOCK_REALTIME -w &   # system clock follows the NIC clock
+  sudo ptp4l -i eth0 -2 -s &           # follow the grandmaster (hardware timestamps)
+  sudo phc2sys -s eth0 -c CLOCK_REALTIME -w &   # the system clock follows the NIC clock
   ```
 
-  The GUI reads ptp4l's read-only management socket `/var/run/ptp4lro` (linuxptp 3.1+),
-  which needs no root. Set the PTP domain if it is not 0.
+  The GUI reads the read-only management socket of ptp4l, `/var/run/ptp4lro` (linuxptp 3.1
+  and higher). For this socket, root permissions are not necessary. If the PTP domain is
+  not 0, set the domain.
 
 ## Contributing
 
-Work is driven by GitHub Issues. Use Conventional Commits with `Refs #n` / `Fixes #n`, and CI
-must be green on all three OSes.
+GitHub Issues control the work. Use Conventional Commits with `Refs #n` or `Fixes #n`. All CI
+jobs must pass before you push. Write the documentation in ASD-STE100 Simplified Technical
+English (D-037).
 
 ## License
 
-MIT. TRex itself is a separate project under its own license.
+MIT. TRex is a separate project with its own license.

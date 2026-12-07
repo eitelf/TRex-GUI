@@ -1,3 +1,3 @@
-Put your own STL profiles (.py / .yaml / .pcap) here. In the TRex-Demo GUI they appear under
-`/profiles/<file>`. TRex's bundled examples are under `/opt/trex/stl/`, and the GUI's test
-profiles are under `/opt/trex-gui/profiles/`.
+Put your own STL profiles (.py, .yaml or .pcap) in this directory. The TRex-Demo GUI shows them
+as `/profiles/<file>`. The example profiles of TRex are in `/opt/trex/stl/`. The test profiles
+of the GUI are in `/opt/trex-gui/profiles/`.

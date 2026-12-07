@@ -18,7 +18,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SECTION = "## Install and run on Linux"
-LAST_STEP = "**6."
+LAST_STEP = "**Step 6."
 
 
 def extract(readme: str, src: str) -> str:

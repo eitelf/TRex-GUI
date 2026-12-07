@@ -877,3 +877,26 @@ Status values: `Accepted` · `Proposed` (awaiting user confirmation) · `Superse
   - running a PTP slave inside the GUI (needs hardware timestamping and root);
   - parsing `pmc` output (CLI scraping);
   - a time reference per TRex server (the times come from the GUI server's clock).
+
+## D-037 — Documentation in ASD-STE100 Simplified Technical English
+- **Date:** 2026-12-07 · **Status:** Accepted (user: rewrite the documentation with the
+  ASD-STE100 standard).
+- **Scope:** `README.md`, `backend/README.md`, `docker/trex-server/README.md` and
+  `docker/demo/profiles/README.md`, and all new user documentation.
+  - Not in scope: `DECISIONS.md`, `PREFERENCES.md` and `CLAUDE.md`. These are the project's
+    decision log and agent memory, not user documentation. Their old entries stay as written.
+  - Not in scope: the UI texts and code comments.
+- **Rules applied:**
+  - procedures at most 20 words a sentence, descriptions at most 25;
+  - one instruction a sentence, in the imperative, as numbered steps;
+  - active voice, simple tenses, no contractions, no phrasal verbs;
+  - STE approved words ("necessary" for "need", "show" for "display"); technical names
+    and UI labels unchanged;
+  - WARNING blocks for the risks (no login, the daemon port without authentication) and
+    NOTE blocks for important information.
+- **Also fixed:** the README listed four pages (there are five: *Reports* was missing) and
+  said CI runs on three OSes (Linux only since D-024).
+- **Effect on CI:** the Linux install steps are now headed "**Step N.**"; the extractor
+  `scripts/readme_linux_steps.py` looks for "**Step 6." (it ran the same commands before and
+  after).
+- **Rejected:** rewriting the decision log (it would change the record of past decisions).

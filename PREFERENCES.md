@@ -24,6 +24,11 @@ silently drifting.
 - **Push whenever the work is successful, working code**: tests and checks pass first. No
   separate approval needed per push.
 
+## Documentation (stated 2026-12-07)
+- **Write the documentation in ASD-STE100 Simplified Technical English** (D-037): README files
+  and other user documentation. Short sentences, approved words, one instruction per
+  sentence, imperative steps, WARNING/NOTE for safety and important information.
+
 ## Scope & stack (confirmed 2026-11-29)
 - Python bridge + React web UI (D-006). STL first, ASTF later (D-008).
 - Target the **latest TRex release** (v3.08 as of 2026-11-29). There's no lab server, so use
