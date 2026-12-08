@@ -206,8 +206,8 @@ servers side by side, select **Multiple servers** (D-019).
 To copy the server list to a different GUI, use these buttons on the Server page:
 
 - *Export YAML* and *Export JSON* download the list. The list contains the addresses, the
-  ports, the user, the daemon settings, the port groups and the port names. It does not
-  contain the IDs.
+  ports, the user, the daemon settings (with the TRex config), the port groups and the port
+  names. It does not contain the IDs.
 - *Import…* reads a YAML or JSON file of this type into this GUI.
 
 The import merges the entries by name. It updates the entries with a known name and adds the
@@ -311,6 +311,79 @@ The Server page then shows the TRex state: *Stopped*, *Running · STL*, *Running
 
 Thus you can keep and manage a server in the GUI when TRex does not run. To install the
 daemon, refer to [TRex daemon on the TRex host](#trex-daemon-on-the-trex-host) (D-027).
+
+### TRex config (trex_cfg.yaml)
+
+TRex reads its ports, addresses and CPU cores from a platform config file on the TRex host.
+The default file is `/etc/trex_cfg.yaml`. Without this file, TRex does not start. The GUI can
+make this file for you. You do not have to log in to the TRex host (D-038).
+
+The **TRex** column of the server list shows where the config comes from:
+
+- *Config: GUI*: the GUI keeps the config. It sends the config to the host at each start.
+- *Config: host file*: TRex uses the file on the host.
+- *No TRex config*: the host has no file. The GUI shows **Set up TRex config**.
+
+If you click *Start ASTF* or *Start STL* and the host has no config, the guided setup opens.
+
+To make a config, do these steps:
+
+1. On the Server page, click **Set up TRex config** (or **TRex config**).
+2. Select the source of the config:
+   - **Guided setup**: the GUI reads the network cards of the host and makes a first
+     config.
+   - **Load from the host**: the GUI uses the file on the host as the start point.
+   - **Import file…**: the GUI reads a `trex_cfg.yaml` file from your computer.
+3. **Interfaces**: set the TRex ports. Each row is one port. The first row is port 0.
+   - *NIC (DPDK)*: TRex uses the card directly, at full rate.
+   - *Linux interface (af_packet)*: TRex uses the card or a virtual interface (veth)
+     through the Linux kernel, at a lower rate. Use this type for cards that DPDK does not
+     support.
+   - *Dummy*: a port without a card. Use it to make the number of ports even.
+4. **Addresses**: set the IP address and the gateway of each port, or the MAC addresses. To
+   connect port 0 to port 1, click **Fill loopback addresses**.
+5. **CPU**: set the cores for each port pair. Start with 1.
+6. **More**: set the prefix, the memory limit and the port bandwidth, if necessary.
+7. **Review**: check the YAML and the warnings. Click **Save**, or **Save and start**.
+
+Each step explains its settings. The GUI checks the config before it saves it. For example,
+TRex needs an even number of ports, and each port needs complete addresses.
+
+> **WARNING:** Do not select a card that the table marks *In use by Linux*. This card is
+> usually the management connection. TRex takes the card away from Linux, and you lose the
+> connection to the host.
+
+You can change the config at any time. Click **TRex config**. The editor opens at the
+review. Select a step to change it. The next start of TRex uses the change.
+
+To save, import and export the config, use these functions:
+
+- **Save** keeps the config in the server entry in the GUI.
+- **Import file…** (step *Source*) reads a `trex_cfg.yaml` file.
+- **Export file** (step *Review*) downloads the config as `trex_cfg.yaml`.
+- **Edit YAML** (step *Review*) changes the file directly, for example to add settings that
+  the steps do not show. The GUI keeps all settings that it does not know.
+- **Remove GUI config** (step *Source*) deletes the config in the GUI. TRex then uses the
+  file on the host again.
+- The export of the server list also contains the configs.
+
+> **NOTE:** The GUI sends the config with the daemon to the files directory of the daemon
+> (`/tmp/trex_files/trex_gui_cfg.yaml`). Then it starts TRex with `--cfg` and this file. The
+> GUI sends the file again at each start. Thus a reboot of the host has no effect.
+
+> **NOTE:** The config opens the RPC port and the async port of the server entry. The GUI
+> sets these ports in the config automatically.
+
+The API has the same functions:
+
+| Method and path | Function |
+|---|---|
+| `GET /api/servers/{id}/trex-config/devices` | The network cards of the host |
+| `GET /api/servers/{id}/trex-config/host` | The config file on the host |
+| `PUT /api/servers/{id}/trex-config` | Save the config (`{"config": {...}}`), or remove it (`{"config": null}`) |
+| `GET /api/servers/{id}/trex-config/export` | The saved config as `trex_cfg.yaml` |
+| `POST /api/trex-config/check` | Check a config and make its YAML |
+| `POST /api/trex-config/parse` | Read a `trex_cfg.yaml` file (the file is the body) |
 
 ### Test reports (PDF)
 
@@ -573,6 +646,9 @@ sudo systemctl daemon-reload && sudo systemctl enable --now trex-daemon
 
 In the GUI, edit the server entry and select *TRex daemon runs on this host*. The GUI sends
 only start options with letters, digits and these characters: `_ = . , : / @ + -`.
+
+If the host has no `/etc/trex_cfg.yaml`, make the config in the GUI. Refer to
+[TRex config (trex_cfg.yaml)](#trex-config-trex_cfgyaml).
 
 ## Time reference (NTP/PTP)
 

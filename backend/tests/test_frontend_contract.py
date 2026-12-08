@@ -38,6 +38,15 @@ PAIRS = {
     "TimeRefSettings": "TimeRefSettings",  # (#39)
     "TimeRefStatus": "TimeRefStatus",
     "TimeRefInfo": "TimeRefInfo",
+    "DaemonSettings": "DaemonSettings",  # (#30, #41)
+    "DaemonStatus": "DaemonStatus",
+    "TrexConfig": "TrexConfig",  # (#41)
+    "TrexPortInfo": "TrexPortInfo",
+    "TrexPlatform": "TrexPlatform",
+    "TrexDualIf": "TrexDualIf",
+    "TrexConfigCheck": "TrexConfigCheck",
+    "HostTrexConfig": "HostTrexConfig",
+    "NicInfo": "NicInfo",
 }
 
 

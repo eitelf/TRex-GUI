@@ -159,6 +159,8 @@ export type ErrorCode =
   | "server_mode"
   | "daemon_unreachable"
   | "daemon_error"
+  | "trex_config_missing"
+  | "invalid_trex_config"
   | "report_not_found"
   | "client_not_found"
   | "timeout"
@@ -308,7 +310,12 @@ export interface DaemonSettings {
   cores: number | null;
   software: boolean;
   extra_args: string;
+  /** platform config made in the GUI (#41); pushed to the host before each start */
+  trex_config?: TrexConfig | null;
 }
+
+/** Where the platform config of a start comes from (#41). */
+export type ConfigSource = "gui" | "host" | "missing";
 
 export interface DaemonStatus {
   reachable: boolean;
@@ -318,7 +325,77 @@ export interface DaemonStatus {
   message: string | null;
   version: string | null;
   command: string | null;
+  /** gui / host / missing; null = not known (#41) */
+  config: ConfigSource | null;
   checked_at: number;
+}
+
+// --- TRex platform config, trex_cfg.yaml (#41) ---------------------------------------------
+/** Addresses of one port: IPv4 + gateway, or fixed MACs. Other keys are kept. */
+export interface TrexPortInfo {
+  ip?: string | null;
+  default_gw?: string | null;
+  src_mac?: string | null;
+  dest_mac?: string | null;
+  [key: string]: unknown;
+}
+
+export interface TrexDualIf {
+  socket: number;
+  threads: number[];
+  [key: string]: unknown;
+}
+
+export interface TrexPlatform {
+  master_thread_id: number;
+  latency_thread_id: number;
+  dual_if: TrexDualIf[];
+  [key: string]: unknown;
+}
+
+/** The first element of trex_cfg.yaml. Keys the editor does not know are kept as they are. */
+export interface TrexConfig {
+  version?: number;
+  interfaces: string[];
+  port_limit?: number | null;
+  port_info?: TrexPortInfo[] | null;
+  c?: number | null;
+  low_end?: boolean | null;
+  platform?: TrexPlatform | null;
+  prefix?: string | null;
+  limit_memory?: number | null;
+  port_bandwidth_gb?: number | null;
+  zmq_pub_port?: number | null;
+  zmq_rpc_port?: number | null;
+  enable_zmq_pub?: boolean | null;
+  [key: string]: unknown;
+}
+
+export interface TrexConfigCheck {
+  config: TrexConfig;
+  yaml: string;
+  warnings: string[];
+}
+
+export interface HostTrexConfig {
+  present: boolean;
+  yaml: string | null;
+  config: TrexConfig | null;
+  error: string | null;
+}
+
+/** A network card of the TRex host (daemon get_devices_info). */
+export interface NicInfo {
+  pci: string;
+  interface: string | null;
+  driver: string | null;
+  vendor: string | null;
+  device: string | null;
+  mac: string | null;
+  numa: number | null;
+  active: boolean;
+  dpdk_bound: boolean;
+  dpdk_supported: boolean | null;
 }
 
 // --- test reports (#31) ------------------------------------------------------------------

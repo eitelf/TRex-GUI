@@ -680,6 +680,39 @@ class FakeAstfAdapter(FakeTrexAdapter):
 #: TRex per simulated host: "STL" / "ASTF" while running, None when stopped. Hosts not
 #: listed run TRex in the mode their name suggests ("astf" in the name -> ASTF).
 FAKE_TREX: dict[str, str | None] = {}
+# host -> the platform config (YAML) the last simulated start used (#41)
+FAKE_STARTED_CFG: dict[str, str] = {}
+
+FAKE_HOST_CFG = """\
+- version: 2
+  interfaces: ['03:00.0', '03:00.1']
+  port_info:
+    - {ip: 1.1.1.1, default_gw: 2.2.2.2}
+    - {ip: 2.2.2.2, default_gw: 1.1.1.1}
+"""
+
+FAKE_DEVICES = {
+    "0000:01:00.0": {
+        "Slot": "0000:01:00.0", "Interface": "eno1", "Driver_str": "igb", "Active": "*Active*",
+        "Vendor_str": "Intel Corporation", "Device_str": "I350 Gigabit Network Connection",
+        "MAC": "52:54:00:00:01:00", "NUMA": 0,
+    },
+    "0000:03:00.0": {
+        "Slot": "0000:03:00.0", "Interface": "ens3f0", "Driver_str": "i40e", "Active": "",
+        "Vendor_str": "Intel Corporation", "Device_str": "Ethernet Controller X710 for 10GbE SFP+",
+        "MAC": "52:54:00:00:03:00", "NUMA": 0,
+    },
+    "0000:03:00.1": {
+        "Slot": "0000:03:00.1", "Interface": "ens3f1", "Driver_str": "i40e", "Active": "",
+        "Vendor_str": "Intel Corporation", "Device_str": "Ethernet Controller X710 for 10GbE SFP+",
+        "MAC": "52:54:00:00:03:01", "NUMA": 0,
+    },
+    "0000:82:00.0": {
+        "Slot": "0000:82:00.0", "Interface": "enp130s0f0", "Driver_str": "qlcnic", "Active": "",
+        "Vendor_str": "QLogic Corp.", "Device_str": "ISP8324 1/10GbE Converged Network Controller",
+        "MAC": "52:54:00:00:82:00", "NUMA": 1,
+    },
+}  # fmt: skip
 
 
 def fake_trex_mode(host: str) -> str | None:
@@ -690,7 +723,7 @@ def fake_trex_mode(host: str) -> str | None:
 
 class FakeDaemon:
     """Simulated trex_daemon_server for demo mode and tests. A host name containing
-    "nodaemon" has no daemon."""
+    "nodaemon" has no daemon; one containing "nocfg" has no platform config (#41)."""
 
     def __init__(self, host: str, settings: Any, user: str, **_: Any) -> None:
         self.host, self.settings, self.user = host, settings, user
@@ -719,14 +752,33 @@ class FakeDaemon:
             message="TRex is Running" if mode else "TRex is Idle",
             version="v3.08",
             command=f"./t-rex-64 -i{' --astf' if mode == 'ASTF' else ''}" if mode else None,
+            config=self._config_source(),
         )
+
+    def _host_has_config(self) -> bool:
+        return "nocfg" not in self.host.lower()
+
+    def _config_source(self) -> str:
+        if self.settings.trex_config is not None:
+            return "gui"
+        return "host" if self._host_has_config() else "missing"
 
     def start(self, mode: str, timeout: float = 120) -> None:
         from .daemon import DaemonError
+        from .trex_config import TrexConfigMissingError, render_yaml
 
         self._check()
         if fake_trex_mode(self.host) is not None:
             raise DaemonError("TRex is already running; stop it first")
+        if self.settings.trex_config is not None:
+            FAKE_STARTED_CFG[self.host] = render_yaml(self.settings.trex_config)
+        elif self._host_has_config():
+            FAKE_STARTED_CFG[self.host] = FAKE_HOST_CFG
+        else:
+            raise TrexConfigMissingError(
+                f"no TRex config on {self.host} (/etc/trex_cfg.yaml does not exist); "
+                "make one with the guided setup"
+            )
         FAKE_TREX[self.host] = mode
 
     def stop(self) -> None:
@@ -737,3 +789,20 @@ class FakeDaemon:
         self._check()
         mode = fake_trex_mode(self.host)
         return f"Starting TRex v3.08 please wait ...\n(simulated {mode or 'stopped'})\n"
+
+    def devices(self) -> Any:
+        from .trex_config import nics_from_devices
+
+        self._check()
+        return nics_from_devices(FAKE_DEVICES)
+
+    def host_config(self) -> Any:
+        from .trex_config import HostTrexConfig, parse_yaml
+
+        self._check()
+        if not self._host_has_config():
+            return HostTrexConfig(
+                present=False,
+                error="Can't get requested file /etc/trex_cfg.yaml: No such file or directory",
+            )
+        return HostTrexConfig(present=True, yaml=FAKE_HOST_CFG, config=parse_yaml(FAKE_HOST_CFG))

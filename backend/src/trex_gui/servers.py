@@ -147,6 +147,13 @@ class ServerEntryIn(BaseModel):
             raise ValueError("must not be empty")
         return v
 
+    @model_validator(mode="after")
+    def _config_ports(self) -> ServerEntryIn:
+        """A GUI-made TRex config must open the ports this entry connects to (#41)."""
+        if self.daemon is not None and self.daemon.trex_config is not None:
+            self.daemon.trex_config.check_ports(self.sync_port, self.async_port)
+        return self
+
     def connection(self) -> ConnectionConfig:
         return ConnectionConfig(
             host=self.host,

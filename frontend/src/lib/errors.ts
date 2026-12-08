@@ -64,6 +64,14 @@ const EXPLAIN: Partial<Record<ApiError["code"], { title: string; hint: string }>
     title: "The TRex daemon reported an error",
     hint: "Open the TRex log for details (e.g. a wrong config file or not enough hugepages).",
   },
+  trex_config_missing: {
+    title: "No TRex config on the host",
+    hint: "TRex needs a platform config (trex_cfg.yaml) with its ports. Make one with TRex config → guided setup; the GUI then uses it for every start.",
+  },
+  invalid_trex_config: {
+    title: "TRex config not valid",
+    hint: "Correct the named setting. Nothing was saved.",
+  },
   server_mode: {
     title: "Server runs another TRex mode",
     hint: "This GUI supports Stateless (STL) and Advanced Stateful (ASTF) servers; the bridge picks the mode on connect.",

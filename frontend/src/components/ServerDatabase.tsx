@@ -2,13 +2,14 @@
 // connect/disconnect, add, edit and delete, plus details of the servers currently shown.
 import { useEffect, useState } from "react";
 
-import { api } from "../api/client";
+import { api, ApiError } from "../api/client";
 import type { DaemonStatus, ServerEntryIn, ServerState, TrexMode } from "../api/types";
 import { explainError, type Explained } from "../lib/errors";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ErrorBanner } from "./ErrorBanner";
 import { ServerForm } from "./ServerForm";
 import { ServerListFile } from "./ServerListFile";
+import { TrexConfigEditor } from "./TrexConfigEditor";
 
 interface Props {
   servers: ServerState[];
@@ -47,6 +48,20 @@ export function trexStateText(s: Pick<ServerState, "daemon" | "daemon_status">):
   return "Stopped";
 }
 
+/** Where the platform config of the next start comes from (#41). */
+export function configText(s: Pick<ServerState, "daemon" | "daemon_status">): string | null {
+  if (!s.daemon || !s.daemon_status?.reachable) return null;
+  if (s.daemon.trex_config) return "Config: GUI";
+  switch (s.daemon_status.config) {
+    case "host":
+      return "Config: host file";
+    case "missing":
+      return "No TRex config";
+    default:
+      return null;
+  }
+}
+
 const MODES: TrexMode[] = ["STL", "ASTF"];
 
 export function ServerDatabase({ servers, shown, onChanged, onConnected, onFailed }: Props) {
@@ -57,6 +72,8 @@ export function ServerDatabase({ servers, shown, onChanged, onConnected, onFaile
   const [starting, setStarting] = useState<{ id: string; mode: TrexMode } | null>(null);
   const [stopping, setStopping] = useState<ServerState | null>(null);
   const [log, setLog] = useState<{ server: string; text: string } | null>(null);
+  // TRex platform config editor (#41); `missing`: opened because a start found no config
+  const [configOf, setConfigOf] = useState<{ id: string; missing: boolean } | null>(null);
 
   // managed servers whose TRex state is not known yet: ask their daemon once (#30); the
   // bridge refreshes it every few seconds while a browser is open
@@ -94,13 +111,26 @@ export function ServerDatabase({ servers, shown, onChanged, onConnected, onFaile
     if (await act(s, () => api.server(s.id).connect())) onConnected(s);
   };
 
-  // start TRex in a mode, then connect (the bridge does both) (#30)
+  // start TRex in a mode, then connect (the bridge does both) (#30). Without a TRex config on
+  // the host, the guided setup opens instead of an error (#41).
   const start = async (s: ServerState, mode: TrexMode) => {
     setStarting({ id: s.id, mode });
+    setBusy(s.id);
+    setError(null);
     try {
-      if (await act(s, () => api.server(s.id).daemonStart(mode))) onConnected(s);
+      await api.server(s.id).daemonStart(mode);
+      onConnected(s);
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "trex_config_missing") {
+        setConfigOf({ id: s.id, missing: true });
+      } else {
+        setError({ ...explainError(e), server: s.name });
+        onFailed(e);
+      }
     } finally {
       setStarting(null);
+      setBusy(null);
+      onChanged();
     }
   };
 
@@ -197,6 +227,18 @@ export function ServerDatabase({ servers, shown, onChanged, onConnected, onFaile
                       >
                         {trexStateText(s)}
                       </span>
+                      {configText(s) && (
+                        <div
+                          className={
+                            s.daemon_status?.config === "missing" && !s.daemon?.trex_config
+                              ? "warn-text small"
+                              : "muted small"
+                          }
+                          data-testid={`trex-config-${s.name}`}
+                        >
+                          {configText(s)}
+                        </div>
+                      )}
                     </td>
                     <td>
                       {s.connected ? (
@@ -230,6 +272,22 @@ export function ServerDatabase({ servers, shown, onChanged, onConnected, onFaile
                           onClick={() => setStopping(s)}
                         >
                           Stop TRex
+                        </button>
+                      )}
+                      {s.daemon && s.daemon_status?.reachable && (
+                        <button
+                          type="button"
+                          className={
+                            s.daemon_status.config === "missing" && !s.daemon.trex_config
+                              ? "primary"
+                              : undefined
+                          }
+                          disabled={busy === s.id}
+                          onClick={() => setConfigOf({ id: s.id, missing: false })}
+                        >
+                          {s.daemon_status.config === "missing" && !s.daemon.trex_config
+                            ? "Set up TRex config"
+                            : "TRex config"}
                         </button>
                       )}
                       {s.daemon && s.daemon_status?.reachable && (
@@ -364,6 +422,25 @@ export function ServerDatabase({ servers, shown, onChanged, onConnected, onFaile
           </div>
         </div>
       )}
+
+      {configOf &&
+        (() => {
+          const s = servers.find((x) => x.id === configOf.id);
+          if (!s) return null;
+          return (
+            <TrexConfigEditor
+              key={s.id}
+              server={s}
+              missing={configOf.missing}
+              onClose={() => setConfigOf(null)}
+              onSaved={(mode) => {
+                setConfigOf(null);
+                onChanged();
+                if (mode) void start(s, mode);
+              }}
+            />
+          );
+        })()}
 
       {deleting && (
         <ConfirmDialog

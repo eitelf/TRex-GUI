@@ -900,3 +900,52 @@ Status values: `Accepted` · `Proposed` (awaiting user confirmation) · `Superse
   `scripts/readme_linux_steps.py` looks for "**Step 6." (it ran the same commands before and
   after).
 - **Rejected:** rewriting the decision log (it would change the record of past decisions).
+
+## D-038 — TRex platform config made, kept and pushed by the GUI (#41, fixes #40)
+- **Date:** 2026-12-08 · **Status:** Accepted (user: the GUI must connect also when no
+  trex_cfg.yaml exists; guide the user to create one, use it, change it later, save/import/
+  export it; explain every setting)
+- **Mechanism:** only RPCs of the release's `trex_daemon_server` (D-027, D-001), no SSH:
+  - `get_devices_info` (via `CTRexClient.server`, the client has no wrapper): the host's NICs
+    with driver, MAC, NUMA and the *Active* flag (management connection);
+  - `get_trex_config` / `get_file`: the host's file (default `/etc/trex_cfg.yaml`);
+  - `push_files`: the GUI config goes to the daemon's files folder as
+    `/tmp/trex_files/trex_gui_cfg.yaml` **before each start**, then `start_stateless(cfg=…)`
+    (`--cfg`). /tmp may be cleared at reboot; pushing every time makes that harmless.
+- **Storage:** `daemon.trex_config` in the server entry. So the server list export/import
+  (D-030) carries it, it is validated with the same models, and every GUI user sees it. It
+  wins over `daemon.cfg` (a path on the host).
+- **Model** (`adapter/trex_config.py`): the keys the editor sets (interfaces, port_info,
+  c, low_end, platform, prefix, limit_memory, port_bandwidth_gb, zmq ports) are typed and
+  checked: version 2; ≥2 and an even number of interfaces (pad with `dummy`); interface
+  strings `[A-Za-z0-9_=.,:/@+-]` (they reach DPDK); unique interfaces; one port_info per
+  port; IPv4 + gateway together; MAC format; `enable_zmq_pub` not false (the daemon needs
+  it); platform threads unique and enough for `c`. **All other keys are kept** (pydantic
+  `extra="allow"`), so a hand-written file survives import → edit → export. The entry's
+  RPC/async ports must equal the config's zmq ports (the editor writes them).
+- **State:** `DaemonStatus.config` = `gui` | `host` | `missing` | null. A start that fails
+  with the daemon's *Platform config file … does not exist* becomes
+  `trex_config_missing` (409); the UI opens the guided setup instead of an error.
+- **#40:** a JSON-RPC fault (`ProtocolError((code:int, message))`) is a **reply** of the
+  daemon → `daemon_error` with the reason after `| Exception:`. Only transport errors
+  (refused, timeout, HTTP-level, DNS) are `daemon_unreachable`. Before, the name
+  "ProtocolError" alone made every fault "not reachable".
+- **UI:** a step editor (Source → Interfaces → Addresses → CPU → More → Review) in a dialog.
+  Guided draft: every NIC not *Active*; DPDK for known PMD drivers, else the Linux interface
+  via `--vdev=net_af_packetN,iface=…`; an odd count gets a dummy; loopback addresses per
+  pair (a port paired with a dummy keeps TRex's defaults). Live checks (odd count,
+  duplicates, management NIC, unknown driver, NUMA mismatch in a pair). The review shows
+  the bridge-made YAML and its warnings; *Edit YAML* round-trips through the bridge's
+  parser; *Export file* downloads it; *Save and start* saves, then starts. Every field has
+  an explanation (`HELP` in `lib/trexConfig.ts`).
+- **Verified live** against the real v3.08 daemon (second daemon on another port, own veth
+  pair, own ZMQ ports/prefix/cores): detection host/missing/gui, `trex_config_missing`,
+  NIC list, push + `--cfg` start in 3 s, ASTF traffic 556/556 connections.
+- **Known limit:** after a GUI start the daemon remembers the pushed path for
+  `get_trex_config`, so an entry without a GUI config on such a host may show *host* until
+  the daemon restarts; the start then still maps a missing file to `trex_config_missing`.
+- **Rejected:** writing `/etc/trex_cfg.yaml` on the host (no daemon RPC can, and it would
+  change the host for other users); SSH (D-027); showing the daemon's
+  `get_trex_config_metadata` texts (short developer notes for 15 keys; the GUI has its own
+  explanations for each field it shows); a separate config library (configs live with their server and travel with
+  the server list; files cover reuse).

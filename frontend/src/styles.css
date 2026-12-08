@@ -1117,3 +1117,119 @@ a.button-link.primary {
   gap: 6px;
   margin-left: auto;
 }
+
+/* --- TRex platform config editor (#41) -------------------------------------------------- */
+.trex-config {
+  max-height: calc(100vh - 32px);
+  overflow: auto;
+  /* wide tables scroll inside their box; they must not widen the dialog */
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.step-body,
+.step-body section {
+  min-width: 0;
+}
+
+.config-scroll {
+  overflow-x: auto;
+}
+
+.trex-config h3,
+.trex-config h4 {
+  margin: 0;
+}
+
+.steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.step {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.step[aria-current="step"] {
+  border-color: var(--accent);
+  background: var(--selected);
+  font-weight: 600;
+}
+
+.step-no {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--surface-2);
+  font-size: 12px;
+}
+
+.step-body {
+  display: grid;
+  gap: 10px;
+}
+
+.step-body section {
+  display: grid;
+  gap: 10px;
+}
+
+.help {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  max-width: 75ch;
+}
+
+.help-list {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--muted);
+  font-size: 13px;
+  display: grid;
+  gap: 4px;
+}
+
+.choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.choice {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+
+.config-table td,
+.config-table th {
+  vertical-align: middle;
+}
+
+.config-table input {
+  min-width: 14ch;
+}
+
+.problems {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+}
+
+.yaml-edit {
+  min-height: 40vh;
+  width: 100%;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+}

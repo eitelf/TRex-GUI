@@ -8,7 +8,11 @@ import type {
   AstfStartRequest,
   AstfStats,
   ErrorCode,
+  HostTrexConfig,
   ImportResult,
+  NicInfo,
+  TrexConfig,
+  TrexConfigCheck,
   TimeRefInfo,
   TimeRefSettings,
   PgidStats,
@@ -85,6 +89,11 @@ export function serverApi(id: string) {
       post<ServerState>(`${b}/daemon/start`, { mode: mode ?? null, connect }),
     daemonStop: () => post<ServerState>(`${b}/daemon/stop`),
     daemonLog: () => request<{ log: string }>("GET", `${b}/daemon/log`),
+    // TRex platform config (#41): the host's NICs and file; the GUI's own config
+    nics: () => request<NicInfo[]>("GET", `${b}/trex-config/devices`),
+    hostConfig: () => request<HostTrexConfig>("GET", `${b}/trex-config/host`),
+    setTrexConfig: (config: TrexConfig | null) =>
+      request<ServerState>("PUT", `${b}/trex-config`, { config }),
     // test recording (#31): sampled on the GUI server until stop, then a PDF report
     recordingStart: (title: string, note = "", traffic = true) =>
       post<RecordingStatus>(`${b}/recording`, { title, note, traffic }),
@@ -127,6 +136,10 @@ export const api = {
   timeRef: () => request<TimeRefInfo>("GET", "/timeref"),
   setTimeRef: (s: TimeRefSettings) => request<TimeRefInfo>("PUT", "/timeref", s),
   checkTimeRef: () => post<TimeRefInfo>("/timeref/check"),
+  // TRex platform config (#41): check a config and make its YAML; read a YAML file
+  checkTrexConfig: (config: TrexConfig) =>
+    post<TrexConfigCheck>("/trex-config/check", { config }),
+  parseTrexConfig: (file: Blob) => post<TrexConfigCheck>("/trex-config/parse", file),
   importServers: (file: Blob) => post<ImportResult>("/servers/import", file),
   updateServer: (id: string, entry: ServerEntryIn) =>
     request<ServerState>("PUT", `/servers/${encodeURIComponent(id)}`, entry),

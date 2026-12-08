@@ -92,7 +92,7 @@ describe("TRex daemon (#30)", () => {
     fireEvent.change(form.getByLabelText("Host"), { target: { value: "10.0.0.9" } });
     fireEvent.click(form.getByLabelText(/TRex daemon runs on this host/));
     fireEvent.change(form.getByLabelText("Default mode"), { target: { value: "ASTF" } });
-    fireEvent.change(form.getByLabelText("Config file"), {
+    fireEvent.change(form.getByLabelText("Config file on the host"), {
       target: { value: "/etc/trex_cfg_4.yaml" },
     });
     fireEvent.change(form.getByLabelText("Cores (-c)"), { target: { value: "2" } });

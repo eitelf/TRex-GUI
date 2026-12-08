@@ -52,6 +52,17 @@ from ..adapter.models import (
     StartRequest,
     StatsSnapshot,
 )
+from ..adapter.trex_config import (
+    PARSE_LIMIT,
+    HostTrexConfig,
+    InvalidTrexConfigError,
+    NicInfo,
+    TrexConfigCheck,
+    check,
+    parse_config,
+    parse_yaml,
+    render_yaml,
+)
 from ..profiles import ProfileCatalog, ProfileLibrary
 from ..reports.model import RecordingStatus, ReportInfo, Sample, Setup
 from ..reports.store import ReportStore
@@ -77,6 +88,8 @@ HTTP_STATUS = {
     "server_mode": 409,
     "daemon_unreachable": 502,
     "daemon_error": 502,
+    "trex_config_missing": 409,
+    "invalid_trex_config": 422,
     "report_not_found": 404,
     "connection_failed": 502,
     "client_not_found": 503,
@@ -175,6 +188,14 @@ class DaemonStartBody(BaseModel):
 
 class DaemonLog(BaseModel):
     log: str
+
+
+class TrexConfigBody(BaseModel):
+    """A TRex platform config for a server (#41); null = use the host's own file again."""
+
+    config: dict[str, Any] | None = Field(
+        description="the keys of trex_cfg.yaml (version, interfaces, port_info, ...)"
+    )
 
 
 class RecordingBody(BaseModel):
@@ -951,6 +972,101 @@ def create_app(
     async def daemon_log(sid: str) -> DaemonLog:
         """TRex's own output (startup, errors) as the daemon keeps it."""
         return DaemonLog(log=await asyncio.to_thread(daemon_of(store.get(sid)).log))
+
+    # --- TRex platform config (#41): made in the GUI, pushed by the daemon at start ----------
+    yaml_body = {
+        "requestBody": {
+            "required": True,
+            "content": {"application/yaml": {"schema": {"type": "string"}}},
+        }
+    }
+
+    @app.post("/api/trex-config/check", response_model=TrexConfigCheck, responses=errors)
+    async def trex_config_check(body: TrexConfigBody) -> TrexConfigCheck:
+        """Check a config and make its trex_cfg.yaml (for the review step and the export)."""
+        if body.config is None:
+            raise InvalidTrexConfigError("no config given")
+        return check(parse_config(body.config))
+
+    @app.post(
+        "/api/trex-config/parse",
+        response_model=TrexConfigCheck,
+        responses=errors,
+        openapi_extra=yaml_body,
+    )
+    async def trex_config_parse(request: Request) -> TrexConfigCheck:
+        """Read a trex_cfg.yaml (an imported file, or the YAML edited by hand)."""
+        raw = await request.body()
+        if len(raw) > PARSE_LIMIT:
+            raise InvalidTrexConfigError(f"the file is larger than {PARSE_LIMIT // 1024} KiB")
+        try:
+            text = raw.decode("utf-8-sig")
+        except UnicodeDecodeError as e:
+            raise InvalidTrexConfigError("the file is not text (UTF-8)") from e
+        return check(parse_yaml(text))
+
+    @app.get(
+        "/api/servers/{sid}/trex-config/devices",
+        response_model=list[NicInfo],
+        responses=errors,
+    )
+    async def trex_config_devices(sid: str) -> list[NicInfo]:
+        """The network cards of the TRex host, as its daemon sees them."""
+        return await asyncio.to_thread(daemon_of(store.get(sid)).devices)
+
+    @app.get("/api/servers/{sid}/trex-config/host", response_model=HostTrexConfig, responses=errors)
+    async def trex_config_host(sid: str) -> HostTrexConfig:
+        """The config file on the TRex host (default /etc/trex_cfg.yaml), if there is one."""
+        return await asyncio.to_thread(daemon_of(store.get(sid)).host_config)
+
+    @app.put("/api/servers/{sid}/trex-config", response_model=ServerState, responses=errors)
+    async def trex_config_set(sid: str, body: TrexConfigBody) -> ServerState:
+        """Keep a config for this server; each start pushes it to the host. ``null`` goes back
+        to the host's own file. Turns on the daemon settings if they are off."""
+        e = store.get(sid)
+        cfg = parse_config(body.config) if body.config is not None else None
+        if cfg is not None:
+            try:
+                cfg.check_ports(e.sync_port, e.async_port)
+            except ValueError as err:
+                raise InvalidTrexConfigError(str(err)) from None
+        daemon = (e.daemon or DaemonSettings()).model_copy(update={"trex_config": cfg})
+        e = store.update(sid, ServerEntryIn(**{**e.model_dump(), "daemon": daemon}))
+        old = daemon_cache.get(sid)
+        if old is not None and old.reachable:
+            source = "gui" if cfg is not None else None  # None: asked again at the next refresh
+            daemon_cache[sid] = old.model_copy(update={"config": source})
+        await hub.record(
+            [
+                Event(
+                    timestamp=time.time(),
+                    severity=EventSeverity.INFO,
+                    source="bridge",
+                    message="TRex config saved; the next start of TRex uses it"
+                    if cfg is not None
+                    else "TRex config removed; TRex uses the config file of the host",
+                    server=sid,
+                )
+            ]
+        )
+        await push_servers()
+        return server_state(e, sessions.connected())
+
+    @app.get(
+        "/api/servers/{sid}/trex-config/export",
+        responses={200: {"content": {"application/yaml": {}}}, **errors},
+    )
+    async def trex_config_export(sid: str) -> Response:
+        """This server's config as a trex_cfg.yaml file."""
+        e = store.get(sid)
+        if e.daemon is None or e.daemon.trex_config is None:
+            raise InvalidStateError(f"{e.name}: no TRex config is kept in the GUI")
+        safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", e.name).strip("_") or "server"
+        return Response(
+            render_yaml(e.daemon.trex_config, f"server {e.name} ({e.host})"),
+            media_type="application/yaml",
+            headers={"Content-Disposition": f'attachment; filename="trex_cfg-{safe}.yaml"'},
+        )
 
     @app.put("/api/servers/{sid}/port-groups", response_model=ServerState, responses=errors)
     async def set_port_groups(sid: str, body: PortGroupsBody) -> ServerState:

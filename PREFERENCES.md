@@ -75,6 +75,10 @@ silently drifting.
 - **Server list import/export** in standard formats, **YAML and JSON** (#35, 2026-12-06);
   import merges by name and never deletes.
 - **TRex-Demo runs 4 ports** so groups and parallel profiles can be tried (2026-12-01).
+- **TRex platform config in the GUI** (#41, 2026-12-08): the GUI must connect also when the
+  host has no trex_cfg.yaml. If none exists, guide the user to create one; once created, use
+  it; it can be changed at any time; save, import and export it; **every setting is
+  explained/guided**.
 
 ## Testing depth
 - Unit + contract tests on every push on Linux (multi-OS CI dropped 2026-12-01, D-024);

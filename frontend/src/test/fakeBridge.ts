@@ -7,6 +7,8 @@ import type {
   TimeRefStatus,
   ReportInfo,
   DaemonStatus,
+  NicInfo,
+  TrexConfig,
   AstfSide,
   AstfStats,
   PortGroup,
@@ -258,6 +260,39 @@ export function installFakeBridge(
       return { json: withEffectiveGroups(find(id)!) };
     },
     "GET /daemon/log": () => ({ json: { log: "Starting TRex v3.08 please wait ...\n" } }),
+    // TRex platform config (#41)
+    "GET /trex-config/devices": () => ({ json: NICS }),
+    "GET /trex-config/host": () => ({
+      json: { present: false, yaml: null, config: null, error: "No such file" },
+    }),
+    "PUT /trex-config": (body, id) => {
+      const { config } = body as { config: TrexConfig | null };
+      state.servers = state.servers.map((x) =>
+        x.id === id
+          ? {
+              ...x,
+              daemon: { ...(x.daemon ?? DEFAULT_DAEMON), trex_config: config },
+              daemon_status: x.daemon_status
+                ? { ...x.daemon_status, config: config ? "gui" : null }
+                : x.daemon_status,
+            }
+          : x,
+      );
+      return { json: withEffectiveGroups(find(id)!) };
+    },
+    "POST /trex-config/check": (body) => {
+      const { config } = body as { config: TrexConfig };
+      return { json: { config, yaml: fakeYaml(config), warnings: [] } };
+    },
+    "POST /trex-config/parse": (body) => {
+      const text = (body as { file: string }).file;
+      if (text.includes("bad"))
+        return {
+          status: 422,
+          json: { code: "invalid_trex_config", message: "interfaces: TRex needs at least 2 ports" },
+        };
+      return { json: { config: PARSED_CFG, yaml: fakeYaml(PARSED_CFG), warnings: [] } };
+    },
     "PUT /port-groups": (body, id) => {
       const groups = (body as { groups: PortGroup[] | null }).groups;
       state.servers = state.servers.map((x) => (x.id === id ? { ...x, port_groups: groups } : x));
@@ -533,6 +568,53 @@ export function astfStats(over: Partial<AstfStats> = {}): AstfStats {
   };
 }
 
+const DEFAULT_DAEMON = {
+  port: 8090,
+  mode: "ASTF" as const,
+  cfg: null,
+  cores: null,
+  software: false,
+  extra_args: "",
+};
+
+/** The host's NICs (#41): a management NIC, two DPDK NICs and one DPDK does not know. */
+export const NICS: NicInfo[] = [
+  nic("0000:01:00.0", "eno1", "igb", { active: true }),
+  nic("0000:03:00.0", "ens3f0", "i40e"),
+  nic("0000:03:00.1", "ens3f1", "i40e"),
+  nic("0000:82:00.0", "enp130s0f0", "qlcnic", { dpdk_supported: null, numa: 1 }),
+];
+
+function nic(pci: string, iface: string, driver: string, over: Partial<NicInfo> = {}): NicInfo {
+  return {
+    pci,
+    interface: iface,
+    driver,
+    vendor: "Intel Corporation",
+    device: "Ethernet",
+    mac: "52:54:00:00:00:01",
+    numa: 0,
+    active: false,
+    dpdk_bound: false,
+    dpdk_supported: true,
+    ...over,
+  };
+}
+
+/** What the fake bridge reads from any imported file (#41). */
+export const PARSED_CFG: TrexConfig = {
+  version: 2,
+  interfaces: ["05:00.0", "05:00.1"],
+  rx_desc: 1024,
+};
+
+/** Not real YAML, but enough to see what the editor sent. */
+export function fakeYaml(cfg: TrexConfig): string {
+  return `- ${Object.entries(cfg)
+    .map(([k, v]) => `${k}: ${JSON.stringify(v)}`)
+    .join("\n  ")}\n`;
+}
+
 /** A TRex daemon status (#30); defaults: daemon reachable, TRex stopped. */
 export function daemonStatus(over: Partial<DaemonStatus> = {}): DaemonStatus {
   return {
@@ -543,6 +625,7 @@ export function daemonStatus(over: Partial<DaemonStatus> = {}): DaemonStatus {
     message: "TRex is Idle",
     version: "v3.08",
     command: null,
+    config: "host",
     checked_at: 1_700_000_000,
     ...over,
   };

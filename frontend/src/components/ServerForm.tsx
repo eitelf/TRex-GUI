@@ -23,6 +23,7 @@ export const DEFAULT_DAEMON: DaemonSettings = {
   cores: null,
   software: false,
   extra_args: "",
+  trex_config: null,
 };
 
 interface Props {
@@ -154,11 +155,12 @@ export function ServerForm({ initial = EMPTY_ENTRY, submitLabel, onSubmit, onCan
                   <option value="ASTF">Advanced Stateful (ASTF)</option>
                 </select>
               </label>
-              <label>
-                Config file
+              <label title={d.trex_config ? "Not used: the GUI keeps a TRex config" : undefined}>
+                Config file on the host
                 <input
                   value={d.cfg ?? ""}
                   placeholder="/etc/trex_cfg.yaml"
+                  disabled={!!d.trex_config}
                   spellCheck={false}
                   onChange={(x) =>
                     setD("cfg", x.target.value.trim() === "" ? null : x.target.value)
@@ -200,6 +202,11 @@ export function ServerForm({ initial = EMPTY_ENTRY, submitLabel, onSubmit, onCan
               The daemon starts <code>t-rex-64 -i</code> with these options (plus{" "}
               <code>--astf</code> in ASTF mode). Install it on the TRex host as described in the
               README.
+            </p>
+            <p className="muted small">
+              {d.trex_config
+                ? "The GUI keeps a TRex config for this server and sends it to the host at each start. Change it with the TRex config button in the server list."
+                : "No TRex config on the host? After you save, use Set up TRex config in the server list: the GUI guides you and keeps the config."}
             </p>
           </>
         )}
