@@ -422,3 +422,19 @@ def test_demo_hosts_have_a_config(client):
     assert client.get(f"/api/servers/{sid}/daemon").json()["config"] == "host"
     host = client.get(f"/api/servers/{sid}/trex-config/host").json()
     assert host["present"] and host["config"]["interfaces"] == ["03:00.0", "03:00.1"]
+
+
+def test_official_stop_waits_until_trex_is_gone(stub, monkeypatch):
+    d = OfficialDaemon("10.0.0.5", DaemonSettings(), "gui")
+    seen = iter([True, True, False])  # still listed by ps twice after force_kill
+    monkeypatch.setattr(d, "status", lambda: types.SimpleNamespace(running=next(seen, False)))
+    monkeypatch.setattr(daemon_mod.time, "sleep", lambda s: None)
+    monkeypatch.setattr(
+        stub,
+        "force_kill",
+        lambda self, confirm=True: stub.calls.append(("force_kill", (), {})),
+        raising=False,
+    )
+    d.stop()
+    assert [c[0] for c in stub.calls] == ["force_kill"]
+    assert next(seen, "done") == "done"  # polled until TRex was gone

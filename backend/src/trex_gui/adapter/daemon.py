@@ -272,8 +272,13 @@ class OfficialDaemon:
                 ) from e
             raise
 
-    def stop(self) -> None:
+    def stop(self, wait: float = 10) -> None:
+        """Stop TRex, then wait until the daemon no longer lists it: the TRex process can show
+        in ``get_trex_cmds`` (``ps``) for a moment after ``force_kill`` returns."""
         self._call("force_kill", confirm=False)
+        deadline = time.monotonic() + wait
+        while self.status().running and time.monotonic() < deadline:
+            time.sleep(0.5)
 
     def log(self) -> str:
         return str(self._call("get_trex_log") or "")
