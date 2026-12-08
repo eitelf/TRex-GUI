@@ -212,11 +212,9 @@ export function ServerDatabase({ servers, shown, onChanged, onConnected, onFaile
                     >
                       {formatWhen(s.last_connected_at)}
                     </td>
-                    <td
-                      data-testid={`trex-state-${s.name}`}
-                      title={s.daemon_status?.message ?? undefined}
-                    >
+                    <td title={s.daemon_status?.message ?? undefined}>
                       <span
+                        data-testid={`trex-state-${s.name}`}
                         className={
                           s.daemon_status?.running
                             ? "status-ok"

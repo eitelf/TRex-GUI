@@ -131,6 +131,8 @@ describe("TRex config editor (#41)", () => {
   it("guided setup from the host's NICs, review, save; every step is explained", async () => {
     const { bridge, row } = await renderWith();
     expect(row.getByTestId("trex-config-Lab A")).toHaveTextContent("No TRex config");
+    // the state keeps its own exact text; the config line is separate (e2e reads the state)
+    expect(row.getByTestId("trex-state-Lab A").textContent).toBe("Stopped");
     fireEvent.click(row.getByRole("button", { name: "Set up TRex config" }));
     const dialog = within(await screen.findByRole("dialog", { name: "TRex config Lab A" }));
     expect(dialog.getByText(HELP.intro)).toBeInTheDocument();
