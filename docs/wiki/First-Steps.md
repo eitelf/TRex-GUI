@@ -39,7 +39,8 @@ The GUI starts TRex in ASTF mode (*Save and start*, or **Start ASTF**) or in STL
 2. Acquire the ports. On an ASTF server, click **Acquire all**.
 3. Select a profile in the profile library, for example `stl/udp_1pkt_simple.py` (STL) or
    `astf/http_simple.py` (ASTF). Load it.
-4. Start the traffic. The **Telemetry** page shows the rates and the counters.
+4. Start the traffic. The GUI sets the counters to zero and opens the **Telemetry** page. This
+   page shows the rates and the counters.
 5. To stop the traffic, click **Stop traffic** in the header.
 
 ## Step 5. Optional: see the neighbors

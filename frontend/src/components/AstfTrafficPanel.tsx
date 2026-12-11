@@ -4,6 +4,7 @@ import { useId, useState } from "react";
 
 import type { AstfStartRequest, PortInfo, ProfileRequest } from "../api/types";
 import { parseTunables, TunablesError } from "../lib/tunables";
+import { OpenTelemetryOption } from "./OpenTelemetryOption";
 import { ProfileLibrary } from "./ProfileLibrary";
 
 export type AstfPhase = "idle" | "loaded" | "transmitting";
@@ -214,6 +215,7 @@ export function AstfTrafficPanel(props: Props) {
             <input type="checkbox" checked={ipv6} onChange={(e) => setIpv6(e.target.checked)} />
             IPv6
           </label>
+          <OpenTelemetryOption />
         </div>
         <div className="row">
           <button

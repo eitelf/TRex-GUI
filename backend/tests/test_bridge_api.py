@@ -442,3 +442,31 @@ def test_discovery_finds_the_looped_peer_with_its_name(client):
     client.put(f"/api/servers/{sid}/ports/1/settings", json={"discovery": False})
     ports = client.get(f"/api/servers/{sid}/ports").json()
     assert ports[0]["neighbors"] == [] and not ports[1]["discovery"]
+
+
+# --- #43: every start begins with counters at zero ------------------------------------------
+def test_start_clears_the_counters_of_its_ports_first(made):
+    def factory():
+        made.append(RecordingFake(port_count=4))
+        return made[-1]
+
+    app = create_app(factory, BridgeSettings(stats_interval=3600))
+    with TestClient(app) as c:
+        sid = connect(c)
+        base = f"/api/servers/{sid}"
+        c.post(f"{base}/ports/acquire", json={"ports": [0, 1, 2, 3]})
+        for ports in ([0, 1], [2, 3]):
+            c.post(f"{base}/traffic/profile", json={"path": "udp_pgid.py", "ports": ports})
+        trex = made[-1]
+        assert c.post(f"{base}/traffic/start", json={"ports": [0, 1]}).status_code == 204
+        # nothing else sends: the server-wide pg_id statistics are cleared too
+        assert trex.cleared == [([0, 1], True)]
+        # group 2+3 starts while 0+1 send: only its own ports, pg_id statistics stay
+        assert c.post(f"{base}/traffic/start", json={"ports": [2, 3]}).status_code == 204
+        assert trex.cleared[-1] == ([2, 3], False)
+        assert c.get(f"{base}/stats").json()["ports"]["2"]["opackets"] < 1000
+        msgs = [e["message"] for e in c.get("/api/events").json() if e["source"] == "bridge"]
+        assert "Counters cleared before the start (ports [0, 1])" in msgs
+        assert any(
+            m.startswith("Counters cleared before the start (ports [2, 3]; pg_id") for m in msgs
+        )

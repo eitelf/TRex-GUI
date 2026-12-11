@@ -52,7 +52,7 @@ export function AstfFlowsCards({ stats }: { stats: AstfStats | null }) {
             <h3 className="card-title">Flows (ASTF)</h3>
             <p className="card-note">
               Client side runs on the even ports, server side on the odd ones. Counters since the
-              last Clear counters; rates are current.
+              last Start or Clear counters; rates are current.
             </p>
           </div>
         </div>

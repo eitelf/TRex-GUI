@@ -113,6 +113,7 @@ class FakeTrexAdapter(TrexAdapter):
         self._disc_identity = DiscoveryIdentity()
         self._disc_since: dict[int, float] = {}
         self._events: list[Event] = []
+        self.cleared: list[tuple[list[int] | None, bool]] = []  # clear_stats calls (tests)
         self._last_tick = clock()
         # simulated cable pulls (#31): port -> [start, end, down reported, up reported]
         self._link_down: dict[int, list] = {}
@@ -399,11 +400,12 @@ class FakeTrexAdapter(TrexAdapter):
             total=total,
         )
 
-    def clear_stats(self, ports: Sequence[int] | None = None) -> None:
+    def clear_stats(self, ports: Sequence[int] | None = None, pgids: bool = True) -> None:
         self._require_connected()
         self._advance()
         for pid in list(self._ports) if ports is None else ports:
             self._port(pid).counters = {"opackets": 0.0, "ipackets": 0.0}
+        self.cleared.append((None if ports is None else list(ports), pgids))
 
     def pop_events(self) -> list[Event]:
         events, self._events = self._events, []
@@ -587,6 +589,12 @@ class FakeAstfAdapter(FakeTrexAdapter):
             port.state, port.tx_pps = PortState.TRANSMITTING, cps * self.PKTS_PER_FLOW / 2
             port.stop_at = self._clock() + request.duration if request.duration > 0 else None
         self._emit(f"ASTF traffic started (mult={request.mult:g})")
+
+    def clear_stats(self, ports: Sequence[int] | None = None, pgids: bool = True) -> None:
+        super().clear_stats(None, pgids)
+        if self._astf_started is not None:  # the flow counters start again from now
+            self._astf_started = self._clock()
+        self._astf_flows = 0.0
 
     def start(self, request: StartRequest) -> None:
         try:

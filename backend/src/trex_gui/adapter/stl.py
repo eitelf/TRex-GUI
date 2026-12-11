@@ -551,9 +551,13 @@ class STLAdapter(TrexAdapter):
         return map_stats(c.get_stats(ports=ids), ids)
 
     @_translated
-    def clear_stats(self, ports: Sequence[int] | None = None) -> None:
+    def clear_stats(self, ports: Sequence[int] | None = None, pgids: bool = True) -> None:
         c = self._c()
-        c.clear_stats(ports=self._all_ports() if ports is None else list(ports))
+        c.clear_stats(
+            ports=self._all_ports() if ports is None else list(ports),
+            clear_flow_stats=pgids,
+            clear_latency_stats=pgids,
+        )
 
     def pop_events(self) -> list[Event]:
         if self._client is None:

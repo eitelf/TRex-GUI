@@ -238,3 +238,25 @@ def test_trex_event_time():
     assert event_time("2026-12-06 10:00:05", sec + 40) == pytest.approx(sec + 0.999)
     assert event_time("garbage", 123.0) == 123.0
     assert event_time("2026-12-06 10:00:05", sec - 10) == sec - 10  # never in the future
+
+
+def test_a_start_during_a_recording_keeps_the_counters(env):
+    """#43: the start clears the counters, but not while a recording runs (its report compares
+    the first and the last pg_id/ASTF sample)."""
+    c, app, sid, clock = env
+    base = f"/api/servers/{sid}"
+    c.post(f"{base}/traffic/profile", json={"path": "/p/udp.py", "ports": [0]})
+    c.post(f"{base}/traffic/start", json={"ports": [0], "mult": "1kpps"})
+    clock[0] += 5
+    c.post(f"{base}/traffic/stop", json={"ports": [0]})
+    sent = c.get(f"{base}/stats").json()["ports"]["0"]["opackets"]
+    assert sent >= 5000
+    c.post(f"{base}/recording", json={"title": "keep", "traffic": False})
+    c.post(f"{base}/traffic/start", json={"ports": [0], "mult": "1kpps"})
+    assert c.get(f"{base}/stats").json()["ports"]["0"]["opackets"] >= sent
+    msgs = [e["message"] for e in c.get("/api/events").json()]
+    assert "Counters not cleared at start: a recording is running" in msgs
+    c.post(f"{base}/recording/stop")
+    c.post(f"{base}/traffic/stop", json={"ports": [0]})
+    c.post(f"{base}/traffic/start", json={"ports": [0], "mult": "1kpps"})
+    assert c.get(f"{base}/stats").json()["ports"]["0"]["opackets"] < sent  # cleared again

@@ -85,7 +85,9 @@ class TrexAdapter(ABC):
     def get_stats(self, ports: Sequence[int] | None = None) -> StatsSnapshot: ...
 
     @abstractmethod
-    def clear_stats(self, ports: Sequence[int] | None = None) -> None: ...
+    def clear_stats(self, ports: Sequence[int] | None = None, pgids: bool = True) -> None:
+        """Set the counters of ``ports`` (None: all) to zero. ``pgids`` also clears the pg_id
+        flow/latency statistics, which TRex keeps for the whole server (STL)."""
 
     @abstractmethod
     def pop_events(self) -> list[Event]:

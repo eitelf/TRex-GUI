@@ -117,9 +117,13 @@ describe("ASTF (#8)", () => {
         ipv6: false,
       }),
     );
+    // #44: the Telemetry page of the server opens (ASTF: no port group)
+    await waitFor(() => expect(window.location.hash).toBe("#/telemetry?server=srv1"));
+    window.location.hash = "#/traffic";
+    const again = within(await screen.findByRole("region", { name: "Traffic ASTF" }));
     // ASTF multipliers are numbers: "50%" can't be sent
-    fireEvent.change(card.getByLabelText(/^Multiplier/), { target: { value: "50%" } });
-    expect(card.getByRole("button", { name: "Start" })).toBeDisabled();
+    fireEvent.change(again.getByLabelText(/^Multiplier/), { target: { value: "50%" } });
+    expect(again.getByRole("button", { name: "Start" })).toBeDisabled();
   });
 
   it("ports: no single-port selection, all or none (#36)", async () => {

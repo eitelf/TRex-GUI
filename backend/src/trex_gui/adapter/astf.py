@@ -221,6 +221,12 @@ class ASTFAdapter(STLAdapter):
             time.sleep(0.05)
 
     @_translated
+    def clear_stats(self, ports: Sequence[int] | None = None, pgids: bool = True) -> None:
+        """ASTF: the port counters and the client/server flow counters (one profile for the
+        whole server, so ``ports`` and ``pgids`` don't narrow it down)."""
+        self._c().clear_stats(ports=self._all_ports(), clear_traffic=True)
+
+    @_translated
     def start_astf(self, request: AstfStartRequest) -> None:
         self._require_all_owned().start(
             mult=request.mult,

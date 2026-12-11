@@ -1003,3 +1003,31 @@ Status values: `Accepted` · `Proposed` (awaiting user confirmation) · `Superse
   the web UI; until then the workflow fails with that instruction.
 - **Rejected:** editing the wiki directly (no CI check of the install steps, no review with
   the code); a docs site (GitHub Pages, MkDocs): more machinery, the user asked for the wiki.
+
+## D-041 — Counters cleared at each start (#43); Telemetry opens after start, as an option (#44)
+- **Date:** 2026-12-11 · **Status:** Accepted (user: #43 always on, #44 an option)
+- **#43, bridge:** `/traffic/start` and `/astf/start` clear the counters before they start
+  (`clear_before_start`), with no request field (always). STL: only the ports of the start
+  request (the group), so a parallel group keeps its counters. pg_id flow/latency statistics
+  are server-wide in TRex (`clear_flow_stats`/`clear_latency_stats`): cleared only when no
+  other port transmits or is paused. ASTF: all ports and the client/server traffic counters
+  (`clear_traffic=True`). The Logs page gets *Counters cleared before the start (…)*.
+  - **Not during a recording:** the report takes pg_id and ASTF results as last minus first
+    sample; a reset mid-recording would make them wrong. The bridge logs *Counters not
+    cleared at start: a recording is running*. The recording's own auto-start (#33) never
+    clears.
+  - TRex's `clear_stats` sets a baseline in the client object: the GUI's own session (stats,
+    recording) sees zero; other clients (console, scripts) keep their own view.
+- **#44, UI:** after a successful Start (STL group card or ASTF card), the UI goes to
+  `#/telemetry?server=<id>&group=<name>` (ASTF: no group) and makes the server visible
+  (primary in single view, added in multi view), then scrolls to it. With `group`, the
+  Telemetry page shows only that group's ports in the charts, the scope list and the per-port
+  counters, with a bar *Group … · ports …* and *Show all ports*. Server totals and pg_id
+  statistics stay server-wide. No switch after a failed Start, Update, Pause or Resume.
+  - Option *Open Telemetry after start* on every traffic card, one value per browser
+    (localStorage `trex-gui.open-telemetry-after-start`, default on), shared live by all cards.
+  - The router reads parameters after `?` (`parseParams`, `hrefFor(id, params)`); the page id
+    ignores them, so old bookmarks work.
+- **Rejected:** a "clear counters" checkbox (user: always); clearing during recordings
+  (breaks the report); forcing the switch to Telemetry (user: an option); a separate
+  Telemetry page per group (the filter on the existing page is enough).

@@ -3,6 +3,8 @@ connect, and the ASTF API on the simulated server."""
 
 from __future__ import annotations
 
+import time
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -374,3 +376,22 @@ def test_promiscuous_left_alone_on_dpdk_ports_and_when_already_on(monkeypatch):
         a.sync_discovery([0, 1], DiscoveryIdentity())
         a.sync_discovery([], DiscoveryIdentity())
         assert c.attr_calls == []  # not ours: not set, not cleared
+
+
+def test_astf_start_clears_the_counters_first(client, tmp_path):
+    """#43: a new ASTF run starts with zero flow counters, not with the old run's errors."""
+    sid, _ = _connect(client, "trex-astf.lab")
+    base = f"/api/servers/{sid}"
+    client.post(f"{base}/ports/acquire", json={"ports": [0]})
+    prof = tmp_path / "http_simple.py"
+    prof.write_text("def register():\n    pass\n", encoding="utf-8")
+    client.post(f"{base}/traffic/profile", json={"path": str(prof), "ports": [0, 1]})
+    client.post(f"{base}/astf/start", json={"mult": 50})
+    time.sleep(0.3)
+    client.post(f"{base}/traffic/stop", json={"ports": [0, 1]})
+    before = client.get(f"{base}/astf/stats").json()["client"]["connects"]
+    assert before > 2
+    assert client.post(f"{base}/astf/start", json={"mult": 1}).status_code == 204
+    assert client.get(f"{base}/astf/stats").json()["client"]["connects"] < before
+    msgs = [e["message"] for e in client.get("/api/events").json()]
+    assert "Counters cleared before the start (all ports)" in msgs

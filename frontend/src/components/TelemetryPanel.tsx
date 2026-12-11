@@ -6,8 +6,9 @@
 //   Per-stream (pg_id) – flow and latency statistics, when streams use them
 import { useMemo, useState, type ReactNode } from "react";
 
-import type { AstfStats, PgidStats, PortStats, StatsSnapshot } from "../api/types";
+import type { AstfStats, PgidStats, PortGroup, PortStats, StatsSnapshot } from "../api/types";
 import { formatCount, formatRate, formatRateShort, formatUsec } from "../lib/format";
+import { groupPortIds, pairsText } from "../lib/portGroups";
 import { AstfFlowsCards } from "./AstfFlows";
 import { LineChart, type Sample, type Series } from "./LineChart";
 
@@ -143,6 +144,9 @@ interface Props {
   /** TRex mode of the server (#8): ASTF shows flow counters instead of pg_id statistics */
   mode?: string;
   astf?: AstfStats | null;
+  /** #44: show only the ports of this group (after its Start); null = all ports */
+  focus?: PortGroup | null;
+  onShowAll?: () => void;
 }
 
 export function TelemetryPanel({
@@ -153,8 +157,10 @@ export function TelemetryPanel({
   busy,
   mode,
   astf = null,
+  focus = null,
+  onShowAll,
 }: Props) {
-  const [scope, setScope] = useState<Scope>("all");
+  const [scopeChoice, setScope] = useState<Scope>("all");
   const [measure, setMeasure] = useState<Measure>("bps_l1");
   const [windowSec, setWindowSec] = useState(60);
   const [frozen, setFrozen] = useState<{ history: StatsSnapshot[]; now: number } | null>(null);
@@ -162,11 +168,21 @@ export function TelemetryPanel({
   const shown = frozen?.history ?? history;
   // Time axis is anchored to the newest server sample (not the browser clock).
   const now = frozen?.now ?? stats?.timestamp ?? 0;
-  const portKey = stats ? Object.keys(stats.ports).join(",") : "";
+  const focusKey = focus ? groupPortIds(focus).join(",") : "";
+  const portKey = stats
+    ? Object.keys(stats.ports)
+        .filter((id) => !focusKey || focusKey.split(",").includes(id))
+        .join(",")
+    : "";
   const portIds = useMemo(
     () => (portKey ? portKey.split(",").sort((a, b) => Number(a) - Number(b)) : []),
     [portKey],
   );
+  // a port picked before the group filter came on falls back to "all ports"
+  const scope: Scope =
+    scopeChoice === "all" || scopeChoice === "total" || portIds.includes(scopeChoice)
+      ? scopeChoice
+      : "all";
   const series = useMemo(() => portSeries(portIds), [portIds]);
   const m = MEASURES.find((x) => x.value === measure)!;
   const format = (v: number) => formatRate(v, m.unit);
@@ -193,6 +209,18 @@ export function TelemetryPanel({
 
   return (
     <div className="telemetry" role="region" aria-label="Telemetry">
+      {focus && (
+        <div className="focus-bar" role="status" aria-label="Port group filter">
+          <span>
+            Group <strong>{focus.name}</strong> · ports {pairsText(focus)}
+          </span>
+          {onShowAll && (
+            <button type="button" onClick={onShowAll}>
+              Show all ports
+            </button>
+          )}
+        </div>
+      )}
       <Card title="Server totals" note="Sum over all ports of this TRex server, updated every second.">
         <div className="tile-groups">
           <div className="tile-group" role="group" aria-label="Throughput">
@@ -326,7 +354,7 @@ export function TelemetryPanel({
 
       <Card
         title="Per-port counters"
-        note="Exact counters per port since TRex started or the last Clear counters; rates are current."
+        note="Exact counters per port since the last Start or Clear counters; rates are current."
         actions={
           <button type="button" onClick={onClearStats} disabled={busy}>
             Clear counters

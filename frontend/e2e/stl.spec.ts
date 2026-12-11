@@ -24,6 +24,15 @@ const youTags = (page: Page) =>
   page.getByRole("table", { name: "Port list" }).getByText("you", { exact: true });
 
 const MAIN = "E2E TRex";
+
+// #44: Start opens Telemetry by default. Most flows here drive several steps on the Traffic
+// page, so they start with the option off; the #43/#44 test turns it on in the UI.
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    const key = "trex-gui.open-telemetry-after-start";
+    if (localStorage.getItem(key) === null) localStorage.setItem(key, "false");
+  });
+});
 const row = (page: Page, name: string) => page.getByTestId(`server-${name}`);
 
 /** Open the Server page with every server disconnected (earlier tests may leave some). */
@@ -162,6 +171,52 @@ test("connect, acquire, load, transmit, control and release (#5 #6 #7)", async (
 
   await page.emulateMedia({ colorScheme: "dark" }); // theme follows the OS (#5)
   await shot(page, "released-dark");
+  await disconnectServer(page, MAIN);
+});
+
+test("start clears the counters and opens Telemetry for the group (#43 #44)", async ({ page }) => {
+  await openFresh(page);
+  await connectServer(page, MAIN, { host: HOST! });
+  await openPage(page, "Traffic Profile");
+  await page.getByRole("button", { name: "Force acquire…" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Force acquire" }).click();
+  await expect(youTags(page)).toHaveCount(2);
+  await page.getByRole("button", { name: "Remove all streams" }).click();
+  await useGroup(page, { both: false });
+  await page.getByLabel(/Profile file/).fill(PROFILE);
+  await page.getByLabel(/Tunables/).fill("pps=1000");
+  await page.getByRole("button", { name: "Load profile" }).click();
+  await expect(page.getByTestId("streams-0")).toHaveText("1");
+
+  const option = page.getByLabel("Open Telemetry after start");
+  await expect(option).not.toBeChecked(); // off for this suite (beforeEach)
+  await option.check();
+  await page.getByLabel("Multiplier").fill("1");
+  await page.getByRole("button", { name: "Start", exact: true }).click();
+
+  // #44: the Telemetry page of this group, with only its ports
+  await expect(page).toHaveURL(/#\/telemetry\?server=[^&]+&group=/);
+  const bar = page.getByRole("status", { name: "Port group filter" });
+  await expect(bar).toContainText("ports 0 → 1");
+  await expect(page.getByTestId("opackets-0")).not.toHaveText("0");
+  await shot(page, "telemetry-after-start");
+  await bar.getByRole("button", { name: "Show all ports" }).click();
+  await expect(page).toHaveURL(/#\/telemetry\?server=[^&]+$/);
+  await expect(bar).toHaveCount(0);
+
+  // #43: the bridge cleared the counters before the start
+  await openPage(page, "Logs");
+  await expect(page.getByRole("table", { name: "Events" })).toContainText(
+    "Counters cleared before the start (ports [0])",
+  );
+
+  await openPage(page, "Traffic Profile");
+  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  await expect(state(page, 0)).toHaveText("Streams loaded");
+  await page.getByRole("button", { name: "Remove all streams" }).click();
+  await page.getByLabel("Select all ports").check();
+  await page.getByRole("button", { name: "Release" }).click();
+  await expect(youTags(page)).toHaveCount(0);
   await disconnectServer(page, MAIN);
 });
 

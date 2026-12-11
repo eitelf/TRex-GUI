@@ -1142,8 +1142,32 @@ def create_app(
         forget_rate(sid, body.ports)
         act(sid, "Removed all streams / cleared the profile", ports=body.ports)
 
+    async def clear_before_start(sid: str, ports: list[int] | None) -> None:
+        """#43: each start begins with counters at zero, so old errors and losses don't show
+        as results of the new run. Not during a recording: its report compares the first and
+        the last sample of the pg_id and ASTF counters, and a reset would break that. STL
+        pg_id statistics are server-wide: clear them only when no other port sends."""
+        if reports.active(sid):
+            await hub.record([note(sid, "Counters not cleared at start: a recording is running")])
+            return
+        pgids = True
+        if ports is not None:
+            others = await call(sid, "get_ports")
+            pgids = not any(
+                p.state in (PortState.TRANSMITTING, PortState.PAUSED)
+                for p in others
+                if p.port_id not in ports
+            )
+        await call(sid, "clear_stats", ports, pgids=pgids)
+        which = "all ports" if ports is None else f"ports {sorted(ports)}"
+        kept = "" if pgids else "; pg_id statistics kept (other ports send)"
+        await hub.record([note(sid, f"Counters cleared before the start ({which}{kept})")])
+
     @app.post("/api/servers/{sid}/traffic/start", status_code=204, responses=errors)
     async def start(sid: str, body: StartRequest) -> None:
+        store.get(sid)
+        astf = sessions.get(sid).adapter.mode == "ASTF"  # one profile for all ports
+        await clear_before_start(sid, None if astf else body.ports)
         await call(sid, "start", body)
         for p in body.ports:  # the rate a recording restarts this port with (#33)
             last_mult.setdefault(sid, {})[p] = body.mult
@@ -1165,6 +1189,7 @@ def create_app(
     @app.post("/api/servers/{sid}/astf/start", status_code=204, responses=errors)
     async def astf_start(sid: str, body: AstfStartRequest) -> None:
         """Start the loaded ASTF profile on all ports (#8)."""
+        await clear_before_start(sid, None)
         await call(sid, "start_astf", body)
         last_astf[sid] = body
         act(

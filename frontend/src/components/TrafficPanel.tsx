@@ -4,6 +4,7 @@ import type { PortGroup, PortInfo, ProfileRequest, StartRequest } from "../api/t
 import { groupDirections, groupPortIds, pairsText, txPorts } from "../lib/portGroups";
 import { allowed, reason, type Action } from "../lib/portRules";
 import { parseTunables, TunablesError } from "../lib/tunables";
+import { OpenTelemetryOption } from "./OpenTelemetryOption";
 import { ProfileLibrary } from "./ProfileLibrary";
 
 const RECENT_KEY = "trex-gui.recent-profiles";
@@ -231,6 +232,7 @@ export function TrafficPanel(props: Props) {
             <input type="checkbox" checked={force} onChange={(e) => setForce(e.target.checked)} />
             Force (restart active ports)
           </label>
+          <OpenTelemetryOption />
         </div>
         <div className="row">
           <button

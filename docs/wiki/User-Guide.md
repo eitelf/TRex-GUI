@@ -264,6 +264,34 @@ table of contents. Each section starts on a new page (D-029). The report contain
 The GUI counts the losses from the port groups (source → destination). Streams with flow or
 latency statistics (pg_id) give the most accurate results (D-028).
 
+## Start the traffic
+
+On the **Traffic Profile** page, each port group has a traffic card (on an ASTF server, one
+*ASTF* card). Load a profile, then click **Start**.
+
+At each start, the GUI first sets the counters to zero (#43). Thus the counters and the errors
+on the Telemetry page are the results of this run only. The **Logs** page shows *Counters
+cleared before the start*.
+
+- **STL:** The GUI clears the counters of the ports of the group. Other groups keep their
+  counters. TRex keeps the pg_id statistics for the full server. Thus the GUI clears them
+  only if no other port sends traffic.
+- **ASTF:** The GUI clears all counters, also the client and server flow counters.
+
+> **NOTE:** While a test recording runs, the GUI does not clear the counters at the start. The
+> report uses the counters from the start of the recording. The **Logs** page shows *Counters
+> not cleared at start: a recording is running*.
+
+After the start, the GUI opens the **Telemetry** page of this traffic (#44):
+
+- **STL:** The page shows only the ports of the group. The bar at the top shows the group.
+  To see all ports again, click **Show all ports**.
+- **ASTF:** The page shows the server, with the *Flows (ASTF)* card.
+
+To stay on the Traffic Profile page after the start, set **Open Telemetry after start** to
+off. This option is on each traffic card. The browser keeps the option for all cards and all
+servers.
+
 ## Stop the traffic
 
 The red **Stop traffic** button is in the header of each page. The button is active when a

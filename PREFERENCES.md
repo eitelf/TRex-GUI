@@ -83,6 +83,10 @@ silently drifting.
   host has no trex_cfg.yaml. If none exists, guide the user to create one; once created, use
   it; it can be changed at any time; save, import and export it; **every setting is
   explained/guided**.
+- **Counters start at zero with each start** (#43, 2026-12-11): always, without an option
+  (except during a recording, which needs its own baseline).
+- **Open Telemetry after start** (#44, 2026-12-11): the switch to the Telemetry page of the
+  started traffic is an option (on by default), not forced.
 - **Fresh hosts need no manual setup; the GUI host manages it** (#42, 2026-12-11): when a
   feature needs a host setting (e.g. promiscuous mode for LLDP/CDP on af_packet ports), the
   GUI sets it via the TRex API where possible — documentation alone is not enough.

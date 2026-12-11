@@ -26,7 +26,8 @@ import { TrafficPanel } from "./components/TrafficPanel";
 import { ViewSelector } from "./components/ViewSelector";
 import { explainError, type Explained } from "./lib/errors";
 import { mergeEvents } from "./lib/events";
-import { hrefFor, PAGES, useRoute } from "./lib/router";
+import { getOpenTelemetry } from "./lib/prefs";
+import { hrefFor, navigate, PAGES, useRoute, useRouteParams } from "./lib/router";
 import { loadView, resolveView, saveView, type ViewPrefs } from "./lib/view";
 import { applyTheme, loadThemeChoice, saveThemeChoice, type ThemeChoice } from "./theme";
 
@@ -58,7 +59,11 @@ function ServerSection({
   onChanged?: () => void;
 }) {
   return (
-    <section className={`server-section${multi ? " multi" : ""}`} aria-label={`Server ${server.name}`}>
+    <section
+      className={`server-section${multi ? " multi" : ""}`}
+      aria-label={`Server ${server.name}`}
+      data-server-id={server.id}
+    >
       <h2 className="server-title">
         {server.name}
         <span className="muted">
@@ -247,6 +252,25 @@ export default function App() {
     }
     mainRef.current?.focus(); // announce the new page to keyboard/screen-reader users
   }, [page]);
+  // #44: a page opened for one server (Telemetry after Start) scrolls to that server
+  const params = useRouteParams();
+  useEffect(() => {
+    if (!params.server) return;
+    const el = [...document.querySelectorAll<HTMLElement>("[data-server-id]")].find(
+      (x) => x.dataset.serverId === params.server,
+    );
+    el?.scrollIntoView?.({ block: "start" });
+  }, [page, params.server]);
+  /** #44: after a successful Start, show the Telemetry page of that traffic (an option). */
+  const afterStart = (serverId: string, group?: string) => {
+    if (!getOpenTelemetry()) return;
+    if (!viewPrefs.multi && viewPrefs.primary !== serverId) {
+      updateView({ ...viewPrefs, primary: serverId });
+    } else if (viewPrefs.multi && !shownIds.includes(serverId)) {
+      updateView({ ...viewPrefs, shown: [...new Set([...shownIds, serverId])] });
+    }
+    navigate("telemetry", { server: serverId, group });
+  };
   const errorCount = events.filter(
     (e) => e.severity === "error" && inView(e, shownIds, false),
   ).length;
@@ -388,7 +412,9 @@ export default function App() {
                     onAcquireAll={() => run(ids, () => srv.acquire(allIds, false))}
                     onLoadProfile={(req: ProfileRequest) => run(ids, () => srv.loadProfile(req))}
                     onClearProfile={() => run(ids, () => srv.removeStreams(allIds))}
-                    onStart={(req) => run(ids, () => srv.astfStart(req))}
+                    onStart={(req) =>
+                      void run(ids, () => srv.astfStart(req)).then((ok) => ok && afterStart(s.id))
+                    }
                     onStop={() => {
                       const t = planStop(s, ports);
                       if (t) requestStop([t]);
@@ -419,7 +445,11 @@ export default function App() {
                       onAcquire={(p) => run(ids, () => srv.acquire(p, false))}
                       onLoadProfile={(req: ProfileRequest) => run(ids, () => srv.loadProfile(req))}
                       onRemoveStreams={(p) => run(ids, () => srv.removeStreams(p))}
-                      onStart={(req) => run(ids, () => srv.start(req))}
+                      onStart={(req) =>
+                        void run(ids, () => srv.start(req)).then(
+                          (ok) => ok && afterStart(s.id, g.name),
+                        )
+                      }
                       onStop={(p) => {
                         const t = planStop(s, ports.filter((x) => p.includes(x.port_id)));
                         if (t) requestStop([t]);
@@ -436,6 +466,10 @@ export default function App() {
           <div className={multi ? "multi-grid" : undefined}>
             {shown.map((s) => {
               const l = live.byServer[s.id] ?? EMPTY_SERVER_LIVE;
+              const focus =
+                params.server === s.id && params.group && s.info?.mode !== "ASTF"
+                  ? (s.effective_port_groups.find((g) => g.name === params.group) ?? null)
+                  : null;
               return (
                 <Fragment key={s.id}>
                   <ServerSection server={s} multi={multi} onChanged={refreshServers}>
@@ -447,6 +481,8 @@ export default function App() {
                       astf={l.astf}
                       busy={busy}
                       onClearStats={() => run([s.id], () => api.server(s.id).clearStats())}
+                      focus={focus}
+                      onShowAll={() => navigate("telemetry", { server: s.id })}
                     />
                   </ServerSection>
                 </Fragment>
