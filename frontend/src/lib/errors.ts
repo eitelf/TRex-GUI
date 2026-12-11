@@ -58,7 +58,7 @@ const EXPLAIN: Partial<Record<ApiError["code"], { title: string; hint: string }>
   },
   daemon_unreachable: {
     title: "TRex daemon not reachable",
-    hint: "Start trex_daemon_server on the TRex host (see README) and check the daemon port in the server entry.",
+    hint: "Start trex_daemon_server on the TRex host (wiki: Install TRex) and check the daemon port in the server entry.",
   },
   daemon_error: {
     title: "The TRex daemon reported an error",

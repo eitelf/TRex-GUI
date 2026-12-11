@@ -201,7 +201,11 @@ export function ServerForm({ initial = EMPTY_ENTRY, submitLabel, onSubmit, onCan
             <p className="muted small">
               The daemon starts <code>t-rex-64 -i</code> with these options (plus{" "}
               <code>--astf</code> in ASTF mode). Install it on the TRex host as described in the
-              README.
+              wiki page{" "}
+              <a href="https://github.com/eitelf/TRex-GUI/wiki/Install-TRex" target="_blank" rel="noreferrer">
+                Install TRex
+              </a>
+              .
             </p>
             <p className="muted small">
               {d.trex_config

@@ -319,7 +319,7 @@ def check_bind(host: str, port: int) -> None:
         if sys.platform.startswith("linux") and port < 1024:
             hint = (
                 "\n  Ports below 1024 need root or the CAP_NET_BIND_SERVICE capability on Linux."
-                "\n  Use the systemd service from the README (recommended), or"
+                "\n  Use the systemd service (wiki: Install the GUI server; recommended), or"
                 "\n  `sudo setcap cap_net_bind_service=+ep $(readlink -f $(which python3))`,"
                 "\n  or choose a higher port, e.g. --port 8080."
             )

@@ -971,3 +971,35 @@ Status values: `Accepted` · `Proposed` (awaiting user confirmation) · `Superse
 - **Rejected:** the TRex `multicast` attribute (the af_packet PMD has no all-multicast
   operation, as far as known); a host service or udev rule (needs root on each host, outside
   the GUI); a new daemon RPC (a patch of TRex); SSH (D-027).
+
+## D-040 — Documentation in the GitHub Wiki, source in `docs/wiki` (STE per D-037 applies)
+- **Date:** 2026-12-11 · **Status:** Accepted (user: move the documentation into the GitHub
+  Wiki; separate what was done for development/testing from what is needed to download and
+  install TRex and the GUI server)
+- **Structure:** two tracks, shown on *Home* and in `_Sidebar.md`.
+  - *Install and operate:* Install TRex (host, packages, release download, daemon service,
+    firewall, test ports, transceivers, config), Install the GUI server (steps 1–6, HTTPS,
+    settings table, update, uninstall), First steps, User guide, Troubleshooting (from the
+    TRex-01 lab: missing config, daemon unreachable, SFP without link, traffic not through
+    the switch, no LLDP/CDP, low rate).
+  - *Develop and test:* Development (architecture, backend, client, frontend, rules,
+    documentation), Testing (unit, Docker test server, integration, e2e, real-host tests,
+    CI jobs), TRex-Demo.
+  - The README keeps the introduction and links to the wiki. `backend/README.md` and
+    `docker/trex-server/README.md` point to the wiki.
+- **Mechanism:** the pages are Markdown files in `docs/wiki` (file name = page name).
+  `.github/workflows/wiki.yml` copies them to `<repo>.wiki.git` on each push to `main` that
+  changes `docs/wiki` (and on manual dispatch), with `GITHUB_TOKEN` (`contents: write`).
+  The wiki is a copy: edits in the wiki web UI are overwritten.
+- **Why the source stays in the repository:** the CI job *linux-install* runs the documented
+  install commands (#13); a wiki-only page would not be tested and could drift. Doc changes
+  go with the code change in one commit. `scripts/readme_linux_steps.py` became
+  `scripts/install_steps.py` and reads `docs/wiki/Install-GUI-Server.md`, section
+  *Installation steps*.
+- **Also fixed:** the install note "the repository is private" (it is public); the in-app
+  hints that pointed to the README (daemon unreachable, server form, CLI port hint) point to
+  the wiki pages.
+- **Known limit:** GitHub creates the wiki repository only when the first page is saved in
+  the web UI; until then the workflow fails with that instruction.
+- **Rejected:** editing the wiki directly (no CI check of the install steps, no review with
+  the code); a docs site (GitHub Pages, MkDocs): more machinery, the user asked for the wiki.

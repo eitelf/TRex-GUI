@@ -195,15 +195,15 @@ jobs:
         run: python -m pytest -m integration -q tests/integration/test_ptp_live.py
 
   linux-install:
-    name: Linux install from README (systemd, ports 80/443)
+    name: Linux install from the wiki (systemd, ports 80/443)
     runs-on: ubuntu-latest
     needs: backend
     steps:
       - uses: actions/checkout@v7
-      - name: Run README "Install and run on Linux" steps 1-6
+      - name: Run steps 1-6 of the wiki page "Install the GUI server"
         run: |
-          python3 scripts/readme_linux_steps.py --src "$GITHUB_WORKSPACE" > /tmp/readme-steps.sh
-          cat /tmp/readme-steps.sh
-          bash -ex /tmp/readme-steps.sh
+          python3 scripts/install_steps.py --src "$GITHUB_WORKSPACE" > /tmp/install-steps.sh
+          cat /tmp/install-steps.sh
+          bash -ex /tmp/install-steps.sh
       - name: Verify service, ports 80/443, certificates
         run: sudo sh deploy/linux/verify-install.sh

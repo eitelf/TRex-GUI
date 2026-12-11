@@ -1,0 +1,45 @@
+name: Wiki
+
+# Publish docs/wiki to the GitHub wiki (D-040). The wiki is a copy: edit docs/wiki, not the
+# wiki pages. The first wiki page must exist once (GitHub creates the wiki repository only
+# when a page is saved in the web UI).
+on:
+  push:
+    branches: [main]
+    paths: ["docs/wiki/**", ".github/workflows/wiki.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: wiki
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish docs/wiki to the wiki
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Clone the wiki
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if ! git clone -q "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.wiki.git" /tmp/wiki; then
+            echo "::error::The wiki repository does not exist. Open the Wiki tab of the repository, click 'Create the first page', save it, then run this workflow again."
+            exit 1
+          fi
+      - name: Copy the pages and push
+        run: |
+          cd /tmp/wiki
+          find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          cp -a "$GITHUB_WORKSPACE"/docs/wiki/. .
+          git add -A
+          if git diff --cached --quiet; then
+            echo "The wiki is up to date."
+            exit 0
+          fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "Publish docs/wiki from ${GITHUB_SHA::7}"
+          git push -q origin HEAD

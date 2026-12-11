@@ -1,5 +1,5 @@
 // End-to-end tests: real browser -> built UI -> bridge (trex-gui) -> TRex server.
-// Needs a TRex server (E2E_TREX_HOST) and TREX_CLIENT_PATH for the bridge; see README.
+// Needs a TRex server (E2E_TREX_HOST) and TREX_CLIENT_PATH for the bridge; see the wiki page Testing.
 import { defineConfig, devices } from "@playwright/test";
 
 const PORT = Number(process.env.E2E_PORT ?? 8766);

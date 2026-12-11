@@ -28,6 +28,10 @@ silently drifting.
 - **Write the documentation in ASD-STE100 Simplified Technical English** (D-037): README files
   and other user documentation. Short sentences, approved words, one instruction per
   sentence, imperative steps, WARNING/NOTE for safety and important information.
+- **The documentation lives in the GitHub Wiki** (stated 2026-12-11, D-040), in two separate
+  tracks: *Install and operate* (download and install TRex and the GUI server, first steps,
+  user guide, troubleshooting) and *Develop and test* (development, tests, CI, demo). The
+  README only introduces the project and links to the wiki.
 
 ## Scope & stack (confirmed 2026-11-29)
 - Python bridge + React web UI (D-006). STL first, ASTF later (D-008).
@@ -39,7 +43,7 @@ silently drifting.
 - GUI reachable on **port 80**; **HTTPS on 443 optional**, with a custom certificate or a
   default self-signed one; port 80 redirects to HTTPS when it's on (D-015).
 - **No login**: trusted lab network.
-- Linux install as a **systemd service** (documented in the README).
+- Linux install as a **systemd service** (documented in the wiki: *Install the GUI server*).
 
 ## UI
 - **Theme follows the OS setting by default** (`prefers-color-scheme`), with a manual

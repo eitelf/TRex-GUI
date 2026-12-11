@@ -1,0 +1,314 @@
+# User guide
+
+This page describes all functions of the GUI. To install the GUI, refer to
+[Install TRex](Install-TRex) and [Install the GUI server](Install-GUI-Server). For a short
+introduction, refer to [First steps](First-Steps).
+
+## Pages
+
+The UI has five pages:
+
+- **Server:** the server database, the connection and the server data.
+- **Traffic Profile:** the ports, the port groups, the profile library, and the start and
+  stop of each group.
+- **Telemetry:** separate cards for these data:
+  - the server totals;
+  - the rates over time, with one line in a different color for each port;
+  - the port counters, in small TX/RX tables;
+  - the pg_id statistics of each stream.
+- **Logs:** the events and the errors.
+- **Reports:** the PDF test reports.
+
+You can bookmark each page, for example `http://<host>/#/traffic`.
+
+## Servers and the dashboard
+
+The **Server** page has a database of TRex servers. Each entry has a name, an address, ports,
+a user and the time of the last connection. You can add, edit and delete entries. Before the
+GUI deletes an entry, it asks you. You can connect to more than one server at the same time.
+
+The GUI server keeps the list in `servers.json` in the data directory. Thus all users of this
+GUI see the same servers.
+
+By default, each page shows **one server**. Select this server in the header. To show more
+servers side by side, select **Multiple servers** (D-019).
+
+## Export and import the server list
+
+To copy the server list to a different GUI, use these buttons on the Server page:
+
+- *Export YAML* and *Export JSON* download the list. The list contains the addresses, the
+  ports, the user, the daemon settings (with the TRex config), the port groups and the port
+  names. It does not contain the IDs.
+- *Import…* reads a YAML or JSON file of this type into this GUI.
+
+The import merges the entries by name. It updates the entries with a known name and adds the
+entries with a new name. It does not delete entries. If one entry is not valid, the import
+changes nothing. The error message gives the name of that entry (D-030).
+
+The API has the same functions: `GET /api/servers/export?format=yaml`, and
+`POST /api/servers/import` with the file as the body. Example:
+
+```yaml
+format: trex-gui-servers
+version: 1
+servers:
+  - name: Lab A
+    host: 10.0.0.5
+    sync_port: 4501
+    async_port: 4500
+    username: trex-gui
+    daemon: {port: 8090, mode: ASTF, cores: 2, software: false}
+```
+
+## Port groups
+
+TRex always tests with pairs of ports. A **source** port sends the traffic and a
+**destination** port receives it. Thus traffic always runs on a **port group**, not on one
+port. Each server starts with the pairs of TRex (0↔1, 2↔3 and more).
+
+To change the groups, click **Edit groups** on the Traffic Profile page:
+
+- A group has one or more pairs (source → destination). The editor makes the pairs in the
+  sequence of your list. You cannot remove the last pair of a group. Thus a group always has
+  the same number of sources and destinations.
+- Select **both directions** (the default) or **source → destination only**.
+- A port can be in only one group.
+
+Each group has its own traffic card and runs one profile. Thus a server with 4 or more ports
+can run different profiles on different groups at the same time. The GUI loads the profile
+"forward" on the sources and "reverse" on the destinations. The ports table shows the group
+and the role of each port. The GUI server keeps the groups in the entry of each server
+(D-021, D-022).
+
+## Port names and neighbors (LLDP/CDP)
+
+To give a port a name (for example "to DUT eth1"), click **Rename** in the ports table. The
+GUI shows this name in all port lists. It keeps the name for each server.
+
+To see the device that is connected to a port, set the **Neighbor (LLDP/CDP)** switch of the
+port to on. The port then listens for LLDP and CDP. Every 30 s, the port also sends its port
+number, its port name and the server name. The *Neighbors* table shows the data: system,
+port, management address, capabilities and platform.
+
+> **NOTE:** This function operates only on ports that this GUI owns. It uses the filtered
+> service mode of TRex (D-023). Thus the test traffic continues, but the port counters also
+> count the discovery frames.
+
+This function operates on STL and ASTF servers. On ASTF, TRex sets this mode for all ports
+together. Thus the mode stays on until you set the switch of the last port to off (D-026).
+
+On a port of the type *Linux interface (af_packet)*, the kernel drops LLDP and CDP frames
+before TRex gets them. Thus the GUI sets the port to promiscuous mode while the switch is on,
+and sets it back to off when you set the switch to off or release the port (D-039). You do
+not have to change the host.
+
+## ASTF (Advanced Stateful)
+
+A TRex server runs in STL mode or in ASTF mode. The GUI finds the mode when it connects. You
+do not set the mode for each server. The header shows the mode.
+
+On an ASTF server, the Traffic Profile page shows one *ASTF* card for the full server. On this
+card, you can do these steps:
+
+- Load one profile. The library then shows only ASTF profiles, for example the `astf/`
+  examples of TRex.
+- Start the profile with a multiplier, a duration, a latency rate and the *no close* and IPv6
+  options. The multiplier is a factor for the connections per second of the profile.
+- Change the rate while the traffic runs.
+- Stop the traffic and remove the profile.
+
+> **NOTE:** In ASTF mode, TRex acquires and releases all ports together. Thus the ports table
+> has no checkboxes on an ASTF server. Use *Acquire all*, *Force acquire all…* and
+> *Release all* (D-033).
+
+ASTF has no pause function. TRex runs the client side of each flow on the even ports and the
+server side on the odd ports. Telemetry shows two more cards (D-025):
+
+- *Flows (ASTF)*: the client and server connections, the active flows, the bytes, the errors
+  and the drops.
+- *Latency (ASTF)*.
+
+## Start and stop TRex (daemon)
+
+The TRex daemon `trex_daemon_server` is part of each TRex release. It uses port 8090. When the
+daemon runs on the host of a server, the GUI can start and stop TRex on that host.
+
+To use the daemon, select *TRex daemon runs on this host* in the server entry. In the entry,
+you can also set the default mode, the config file, the cores, the software mode and more
+TRex arguments.
+
+The Server page then shows the TRex state: *Stopped*, *Running · STL*, *Running · ASTF* or
+*Daemon unreachable*. It also shows these buttons:
+
+- **Start ASTF** and **Start STL** start TRex in that mode. Then the GUI connects. ASTF is
+  the default (D-032).
+- **Stop TRex** stops TRex for all users. The GUI asks you before it stops TRex.
+- **TRex log** shows the output of TRex.
+
+Thus you can keep and manage a server in the GUI when TRex does not run. To install the
+daemon, refer to [Install TRex](Install-TRex#step-3-install-the-trex-daemon-as-a-service)
+(D-027).
+
+## TRex config (trex_cfg.yaml)
+
+TRex reads its ports, addresses and CPU cores from a platform config file on the TRex host.
+The default file is `/etc/trex_cfg.yaml`. Without this file, TRex does not start. The GUI can
+make this file for you. You do not have to log in to the TRex host (D-038).
+
+The **TRex** column of the server list shows where the config comes from:
+
+- *Config: GUI*: the GUI keeps the config. It sends the config to the host at each start.
+- *Config: host file*: TRex uses the file on the host.
+- *No TRex config*: the host has no file. The GUI shows **Set up TRex config**.
+
+If you click *Start ASTF* or *Start STL* and the host has no config, the guided setup opens.
+
+To make a config, do these steps:
+
+1. On the Server page, click **Set up TRex config** (or **TRex config**).
+2. Select the source of the config:
+   - **Guided setup**: the GUI reads the network cards of the host and makes a first
+     config.
+   - **Load from the host**: the GUI uses the file on the host as the start point.
+   - **Import file…**: the GUI reads a `trex_cfg.yaml` file from your computer.
+3. **Interfaces**: set the TRex ports. Each row is one port. The first row is port 0.
+   - *NIC (DPDK)*: TRex uses the card directly, at full rate.
+   - *Linux interface (af_packet)*: TRex uses the card or a virtual interface (veth)
+     through the Linux kernel, at a lower rate. Use this type for cards that DPDK does not
+     support.
+   - *Dummy*: a port without a card. Use it to make the number of ports even.
+4. **Addresses**: set the IP address and the gateway of each port, or the MAC addresses. To
+   connect port 0 to port 1, click **Fill loopback addresses**.
+5. **CPU**: set the cores for each port pair. Start with 1.
+6. **More**: set the prefix, the memory limit and the port bandwidth, if necessary.
+7. **Review**: check the YAML and the warnings. Click **Save**, or **Save and start**.
+
+Each step explains its settings. The GUI checks the config before it saves it. For example,
+TRex needs an even number of ports, and each port needs complete addresses.
+
+> **WARNING:** Do not select a card that the table marks *In use by Linux*. This card is
+> usually the management connection. TRex takes the card away from Linux, and you lose the
+> connection to the host.
+
+You can change the config at any time. Click **TRex config**. The editor opens at the
+review. Select a step to change it. The next start of TRex uses the change.
+
+To save, import and export the config, use these functions:
+
+- **Save** keeps the config in the server entry in the GUI.
+- **Import file…** (step *Source*) reads a `trex_cfg.yaml` file.
+- **Export file** (step *Review*) downloads the config as `trex_cfg.yaml`.
+- **Edit YAML** (step *Review*) changes the file directly, for example to add settings that
+  the steps do not show. The GUI keeps all settings that it does not know.
+- **Remove GUI config** (step *Source*) deletes the config in the GUI. TRex then uses the
+  file on the host again.
+- The export of the server list also contains the configs.
+
+> **NOTE:** The GUI sends the config with the daemon to the files directory of the daemon
+> (`/tmp/trex_files/trex_gui_cfg.yaml`). Then it starts TRex with `--cfg` and this file. The
+> GUI sends the file again at each start. Thus a reboot of the host has no effect.
+
+> **NOTE:** The config opens the RPC port and the async port of the server entry. The GUI
+> sets these ports in the config automatically.
+
+The API has the same functions:
+
+| Method and path | Function |
+|---|---|
+| `GET /api/servers/{id}/trex-config/devices` | The network cards of the host |
+| `GET /api/servers/{id}/trex-config/host` | The config file on the host |
+| `PUT /api/servers/{id}/trex-config` | Save the config (`{"config": {...}}`), or remove it (`{"config": null}`) |
+| `GET /api/servers/{id}/trex-config/export` | The saved config as `trex_cfg.yaml` |
+| `POST /api/trex-config/check` | Check a config and make its YAML |
+| `POST /api/trex-config/parse` | Read a `trex_cfg.yaml` file (the file is the body) |
+
+## Test reports (PDF)
+
+To record a test, do these steps:
+
+1. On the Traffic Profile page or on the Telemetry page, click **Record test…**.
+2. Type a name and a note, for example "disconnect the cable of port 1 after 30 s".
+3. Do the test. For example, disconnect a cable while the traffic runs.
+4. Click **Stop and create report**.
+
+The option *Start loaded traffic now, stop it at the end* is on by default. With this option,
+the recording starts the loaded profile on your ports if the profile does not run yet. STL
+uses the last rate. ASTF uses the last start options. When you stop the recording, the GUI
+stops the traffic (D-031).
+
+During the recording, the GUI server reads the counters of the server one time each second.
+It also does this when no browser is open. At the end, it makes a PDF. The **Reports** page
+keeps the PDF for all users. On this page, you can download and delete the reports (API:
+`/api/reports`).
+
+The cover shows the result (a clean run or the items to examine), the key values and the
+table of contents. Each section starts on a new page (D-029). The report contains:
+
+- The setup: the server, the TRex version and mode, the ports with their names, groups and
+  roles, and the LLDP/CDP neighbors.
+- The traffic actions and their parameters (the profile and its tunables, the start, the rate
+  and the stop).
+- For each direction, the packets that TRex sent, received and lost.
+- For each direction, the **outages**: the time, the lost packets and the **convergence
+  time**. The GUI calculates the convergence time from the loss (RFC 6412: lost packets ÷
+  send rate). Thus the resolution is one millisecond, although the GUI reads the counters
+  only one time each second.
+- For each pg_id stream: the exact loss, the minimum, average and maximum latency, the jitter
+  and the sequence errors.
+- Rate and latency charts that show the outages, the port counters and errors, and the link
+  changes.
+- The events between the start and the end of the recording (D-035).
+- The time reference, if you set one (D-036).
+
+The GUI counts the losses from the port groups (source → destination). Streams with flow or
+latency statistics (pg_id) give the most accurate results (D-028).
+
+## Stop the traffic
+
+The red **Stop traffic** button is in the header of each page. The button is active when a
+port of the TRex server sends traffic. It is not important which program started the traffic:
+this GUI, the TRex console, a different GUI or a script.
+
+TRex lets only the owner of a port stop the port. If a different program started the
+traffic, the GUI asks you first. Then the GUI takes the ports, stops them and releases them
+again (D-018).
+
+## Profile library
+
+The Traffic panel shows the example profiles of TRex. These profiles are in the `stl/`
+directory of the TRex release in `TREX_CLIENT_PATH` (113 profiles in v3.08). The panel also
+shows the profiles in your directories from `--profile-dir`.
+
+You can search the profiles. For each profile, you can see the description and the tunables,
+and you can insert their default values. The GUI does not run a profile to show it in the
+list. You can also type a different path.
+
+On a usual setup with 2 ports, 108 of the 113 v3.08 examples load. The other examples use
+TPG, WLC or NIC functions that this setup does not have (D-017).
+
+## Time reference (NTP/PTP)
+
+All times in the logs and the reports come from the clock of the GUI server. To compare them
+with the logs of switches and DUTs, set a time reference. On the **Server** page, use
+*Time reference* (D-036).
+
+- **NTP server:** The GUI sends a query to the NTP server every minute, and at the start and
+  the end of each recording. It measures the difference between its clock and the NTP clock
+  (the offset). Then it shows the reference times. The Logs page shows *Time (NTP)*. The
+  reports show the offset, and they show the event times with milliseconds.
+
+  > **NOTE:** The firewalls must allow UDP port 123 from the GUI server to the NTP server.
+
+- **PTP:** Use linuxptp to keep the clock of the GUI host on PTP time. The GUI shows the
+  state of ptp4l: the grandmaster, the port state and the offset to the master. Example:
+
+  ```bash
+  sudo apt install linuxptp
+  sudo ptp4l -i eth0 -2 -s &           # follow the grandmaster (hardware timestamps)
+  sudo phc2sys -s eth0 -c CLOCK_REALTIME -w &   # the system clock follows the NIC clock
+  ```
+
+  The GUI reads the read-only management socket of ptp4l, `/var/run/ptp4lro` (linuxptp 3.1
+  and higher). For this socket, root permissions are not necessary. If the PTP domain is
+  not 0, set the domain.
