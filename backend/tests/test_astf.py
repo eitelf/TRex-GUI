@@ -304,3 +304,73 @@ def test_astf_service_mode_is_server_wide(monkeypatch):
     a.sync_discovery([], ident)  # last one off: leave the mode we set
     assert c.filtered == {0: False, 1: False}
     assert c.service_calls[-1]["filtered"] is False
+
+
+# --- #42: af_packet ports need promiscuous mode, or the kernel drops LLDP/CDP --------------
+class _StubAfPacketClient(_StubDiscoveryClient):
+    def __init__(self, driver="net_af_packet", prom="off"):
+        super().__init__()
+        self.driver, self.prom = driver, {0: prom, 1: prom}
+        self.attr_calls: list[tuple[list[int], bool]] = []
+
+    def get_port_info(self, ports):
+        return [
+            {
+                "src_mac": f"02:00:00:00:00:0{p}",
+                "driver": self.driver,
+                "prom": self.prom[p],
+                "is_prom_supported": True,
+            }
+            for p in ports
+        ]
+
+    def release(self):
+        pass
+
+    def set_port_attr(self, ports, promiscuous):
+        self.attr_calls.append((ports, promiscuous))
+        for p in ports:
+            self.prom[p] = "on" if promiscuous else "off"
+
+
+def _with(monkeypatch, client):
+    a = _astf_with_stub(monkeypatch)
+    a._client = client
+    return a
+
+
+def test_af_packet_discovery_sets_and_clears_promiscuous(monkeypatch):
+    from trex_gui.adapter import DiscoveryIdentity
+
+    c = _StubAfPacketClient()
+    a = _with(monkeypatch, c)
+    ident = DiscoveryIdentity()
+    for _ in range(3):  # set once, not on every tick
+        a.sync_discovery([0, 1], ident)
+    assert c.attr_calls == [([0], True), ([1], True)]
+    a.sync_discovery([1], ident)  # port 0 off: back to the old mode
+    assert c.prom == {0: "off", 1: "on"}
+    a.release([1])
+    assert c.prom == {0: "off", 1: "off"}
+
+
+def test_promiscuous_heals_after_a_reset(monkeypatch):
+    from trex_gui.adapter import DiscoveryIdentity
+
+    c = _StubAfPacketClient()
+    a = _with(monkeypatch, c)
+    ident = DiscoveryIdentity()
+    a.sync_discovery([0], ident)
+    c.prom[0], c.capturing = "off", False  # someone resets the port: no capture, mode off
+    a.sync_discovery([0], ident)
+    assert c.attr_calls == [([0], True), ([0], True)] and c.prom[0] == "on"
+
+
+def test_promiscuous_left_alone_on_dpdk_ports_and_when_already_on(monkeypatch):
+    from trex_gui.adapter import DiscoveryIdentity
+
+    for c in (_StubAfPacketClient(driver="net_ixgbe"), _StubAfPacketClient(prom="on")):
+        a = _with(monkeypatch, c)
+        a.sync_discovery([0, 1], DiscoveryIdentity())
+        a.sync_discovery([], DiscoveryIdentity())
+        assert c.attr_calls == []  # not ours: not set, not cleared

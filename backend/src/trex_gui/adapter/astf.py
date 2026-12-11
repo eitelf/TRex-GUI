@@ -165,6 +165,8 @@ class ASTFAdapter(STLAdapter):
 
     @_translated
     def release(self, ports: Sequence[int]) -> None:
+        # ASTF releases all ports: first undo what discovery set while we still own them
+        self._discovery_off(list(self._disc.active))
         self._c().release()
 
     @_translated

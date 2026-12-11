@@ -79,6 +79,9 @@ silently drifting.
   host has no trex_cfg.yaml. If none exists, guide the user to create one; once created, use
   it; it can be changed at any time; save, import and export it; **every setting is
   explained/guided**.
+- **Fresh hosts need no manual setup; the GUI host manages it** (#42, 2026-12-11): when a
+  feature needs a host setting (e.g. promiscuous mode for LLDP/CDP on af_packet ports), the
+  GUI sets it via the TRex API where possible — documentation alone is not enough.
 
 ## Testing depth
 - Unit + contract tests on every push on Linux (multi-OS CI dropped 2026-12-01, D-024);

@@ -266,6 +266,11 @@ port, management address, capabilities and platform.
 This function operates on STL and ASTF servers. On ASTF, TRex sets this mode for all ports
 together. Thus the mode stays on until you set the switch of the last port to off (D-026).
 
+On a port of the type *Linux interface (af_packet)*, the kernel drops LLDP and CDP frames
+before TRex gets them. Thus the GUI sets the port to promiscuous mode while the switch is on,
+and sets it back to off when you set the switch to off or release the port (D-039). You do
+not have to change the host.
+
 ### ASTF (Advanced Stateful)
 
 A TRex server runs in STL mode or in ASTF mode. The GUI finds the mode when it connects. You

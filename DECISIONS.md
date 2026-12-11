@@ -949,3 +949,25 @@ Status values: `Accepted` · `Proposed` (awaiting user confirmation) · `Superse
   `get_trex_config_metadata` texts (short developer notes for 15 keys; the GUI has its own
   explanations for each field it shows); a separate config library (configs live with their server and travel with
   the server list; files cover reuse).
+
+## D-039 — LLDP/CDP on Linux interface (af_packet) ports: promiscuous mode via the TRex API (#42)
+- **Date:** 2026-12-11 · **Status:** Accepted (user: on fresh hosts, LLDP/CDP must work and be
+  managed centrally by the GUI host, not only documented)
+- **Problem:** with `--vdev=net_af_packetN,iface=…`, TRex gets only the frames that the kernel
+  accepts. The NIC's multicast filter drops `01:80:c2:00:00:0e` (LLDP) and
+  `01:00:0c:cc:cc:cc` (CDP), so no neighbor shows. Seen on a QLogic QLE8362 (qlcnic):
+  `allmulti 0`, no neighbors; `tcpdump` hides the problem (it sets promiscuous mode itself).
+- **Mechanism:** while discovery runs on an acquired port with the driver `net_af_packet`,
+  the adapter sets the TRex port attribute `promiscuous` (`set_port_attr`, a client API,
+  D-001). The af_packet PMD then sets `IFF_PROMISC` on the Linux interface. The adapter
+  clears it when discovery stops on the port, on release and on disconnect — only when the
+  adapter set it (a mode that someone else set stays). The check runs once per discovery
+  capture, so a reset (which removes the capture) or a TRex restart (new connection) heals.
+- **Verified live** (TRex v3.08, QLE8362, `allmulti 0`): attribute on → interface `PROMISC`,
+  6 LLDP/CDP frames in 70 s; attribute off → 0 frames.
+- **Scope:** only af_packet ports. DPDK ports keep their mode: promiscuous mode there would
+  also count foreign unicast frames in the port counters, and was not needed so far.
+- **Fixed with it:** the ASTF `release` did not stop discovery first (capture, service mode).
+- **Rejected:** the TRex `multicast` attribute (the af_packet PMD has no all-multicast
+  operation, as far as known); a host service or udev rule (needs root on each host, outside
+  the GUI); a new daemon RPC (a patch of TRex); SSH (D-027).

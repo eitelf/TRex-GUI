@@ -607,8 +607,37 @@ class STLAdapter(TrexAdapter):
             d.active.add(pid)
             d.note.pop(pid, None)
         self._discovery_capture(now)
+        self._discovery_promisc()
         self._discovery_advertise(now)
         d.table.expire(now)
+
+    def _discovery_promisc(self) -> None:
+        """Linux interface ports (#42): the multicast filter of the kernel drops LLDP/CDP before
+        TRex sees them. In promiscuous mode, the af_packet driver sets IFF_PROMISC on the
+        interface, so the frames arrive. Each port is checked once per capture (a reset removes
+        the capture, so the check runs again); a mode that someone else set stays as it is."""
+        c, d = self._c(), self._disc
+        todo = sorted(d.active - d.promisc_checked)
+        if not todo:
+            return
+        for pid, info in zip(todo, c.get_port_info(ports=todo), strict=True):
+            d.promisc_checked.add(pid)
+            if (
+                info.get("driver") != AF_PACKET_DRIVER
+                or info.get("prom") == "on"
+                or not info.get("is_prom_supported", True)
+            ):
+                continue
+            try:
+                c.set_port_attr(ports=[pid], promiscuous=True)
+            except Exception as e:
+                log.warning("port %s: setting promiscuous mode failed: %r", pid, e)
+                d.note[pid] = (
+                    "cannot set promiscuous mode: LLDP/CDP from the peer may not arrive "
+                    "(Linux interface)"
+                )
+                continue
+            d.promisc_by_us.add(pid)
 
     def _discovery_capture(self, now: float) -> None:
         c, d = self._c(), self._disc
@@ -630,6 +659,7 @@ class STLAdapter(TrexAdapter):
                 rx_ports=sorted(d.active), limit=1000, mode="cyclic", bpf_filter=lldp.BPF_FILTER
             )
             d.capture_id, d.capture_ports = cap["id"], set(d.active)
+            d.promisc_checked.clear()  # new capture (maybe after a reset): check again
             d.advertised.clear()  # new capture: advertise now, so peers answer into it
             d.fast = dict.fromkeys(d.active, lldp.FAST_COUNT)
 
@@ -679,6 +709,14 @@ class STLAdapter(TrexAdapter):
             d.fast.pop(pid, None)
             d.note.pop(pid, None)
             d.table.clear(pid)
+            d.promisc_checked.discard(pid)
+            if pid in d.promisc_by_us:
+                d.promisc_by_us.discard(pid)
+                try:  # back out of the promiscuous mode we set (#42)
+                    if c is not None and c.get_port(pid).is_acquired():
+                        c.set_port_attr(ports=[pid], promiscuous=False)
+                except Exception as e:
+                    log.warning("port %s: leaving promiscuous mode failed: %r", pid, e)
         if d.capture_id is not None and d.capture_ports != d.active:
             if c is not None:
                 try:
@@ -705,6 +743,9 @@ class STLAdapter(TrexAdapter):
                 log.warning("port %s: leaving the discovery service mode failed: %r", pid, e)
 
 
+#: DPDK driver of Linux interface ports (--vdev=net_af_packetN,iface=...)
+AF_PACKET_DRIVER = "net_af_packet"
+
 _NO_TCP_UDP_MASK = 1  # trex.common.trex_client.NO_TCP_UDP_MASK
 
 
@@ -715,6 +756,8 @@ class _DiscoveryState:
         self.wanted: set[int] = set()
         self.active: set[int] = set()
         self.by_us: set[int] = set()  # ports put into filtered service mode by discovery
+        self.promisc_by_us: set[int] = set()  # af_packet ports set promiscuous by discovery
+        self.promisc_checked: set[int] = set()
         self.note: dict[int, str] = {}
         self.advertised: dict[int, float] = {}
         self.fast: dict[int, int] = {}  # fast-start advertisements left per port
