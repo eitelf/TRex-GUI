@@ -215,7 +215,6 @@ export function AstfTrafficPanel(props: Props) {
             <input type="checkbox" checked={ipv6} onChange={(e) => setIpv6(e.target.checked)} />
             IPv6
           </label>
-          <OpenTelemetryOption />
         </div>
         <div className="row">
           <button
@@ -253,6 +252,8 @@ export function AstfTrafficPanel(props: Props) {
             Update rate
           </button>
         </div>
+        {/* below the buttons: it is about what happens after Start, not a stream setting (#44) */}
+        <OpenTelemetryOption />
       </fieldset>
     </section>
   );

@@ -232,7 +232,6 @@ export function TrafficPanel(props: Props) {
             <input type="checkbox" checked={force} onChange={(e) => setForce(e.target.checked)} />
             Force (restart active ports)
           </label>
-          <OpenTelemetryOption />
         </div>
         <div className="row">
           <button
@@ -280,6 +279,8 @@ export function TrafficPanel(props: Props) {
             Update rate
           </button>
         </div>
+        {/* below the buttons: it is about what happens after Start, not a stream setting (#44) */}
+        <OpenTelemetryOption />
       </fieldset>
     </section>
   );
