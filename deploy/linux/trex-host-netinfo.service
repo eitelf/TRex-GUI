@@ -1,0 +1,7 @@
+[Unit]
+Description=Write the IP addresses and DHCP leases of this host for the TRex GUI
+After=network.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/trex-host-netinfo

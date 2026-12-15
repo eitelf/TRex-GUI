@@ -3,6 +3,8 @@
 import { vi } from "vitest";
 
 import type {
+  DhcpNtpServer,
+  HostNetworkView,
   TimeRefInfo,
   TimeRefStatus,
   ReportInfo,
@@ -164,6 +166,19 @@ export function installFakeBridge(
       settings: { source: "none", ntp_server: null, ptp_socket: "/var/run/ptp4lro", ptp_domain: 0 },
       status: null,
     } as TimeRefInfo,
+    dhcpNtp: [] as DhcpNtpServer[],
+    hostNetwork: {
+      network: {
+        available: false,
+        error: "no host network data on the host",
+        hostname: null,
+        collected_at: null,
+        stale: false,
+        interfaces: [],
+        ntp_servers: [],
+      },
+      ports: [],
+    } as HostNetworkView,
   };
   const calls: Call[] = [];
   const handlers = new Map<string, Handler>();
@@ -325,6 +340,14 @@ export function installFakeBridge(
       return { json: state.timeref };
     },
     "POST /timeref/check": () => ({ json: state.timeref }),
+    "GET /timeref/dhcp-ntp": () => ({ json: state.dhcpNtp }),
+    "GET /host-network": () => ({ json: state.hostNetwork }),
+    "POST /ports/ipv4": (body) => {
+      const b = body as { port: number; src_ipv4: string };
+      state.ports = state.ports.map((p) =>
+        p.port_id === b.port ? { ...p, src_ipv4: b.src_ipv4 } : p,
+      );
+    },
     "GET /astf/stats": () => ({ json: state.astf }),
     "GET /profiles": () => ({ json: state.catalog }),
     "POST /events/clear": () => {

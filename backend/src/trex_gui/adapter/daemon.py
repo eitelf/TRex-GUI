@@ -19,6 +19,7 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, Field, field_validator
 
+from ..hostnet import HOSTNET_FILE, HostNetwork, parse, unavailable
 from .errors import TrexGuiError
 from .trex_config import (
     HostTrexConfig,
@@ -107,6 +108,7 @@ class TrexDaemon(Protocol):
     def log(self) -> str: ...
     def devices(self) -> list[NicInfo]: ...
     def host_config(self) -> HostTrexConfig: ...
+    def host_network(self) -> HostNetwork: ...
 
 
 def mode_of(command: str | None) -> Mode | None:
@@ -301,6 +303,20 @@ class OfficialDaemon:
             return HostTrexConfig(present=True, yaml=text, config=parse_yaml(text))
         except InvalidTrexConfigError as e:
             return HostTrexConfig(present=True, yaml=text, error=e.message)
+
+    def host_network(self) -> HostNetwork:
+        """IP addresses and DHCP leases of the host (#50), as the helper on the host wrote
+        them into the daemon's files folder. No helper: ``available=False`` and why."""
+        c = self._client()
+        folder = str(self._invoke(c, "get_trex_files_path") or "/tmp/trex_files").rstrip("/")
+        try:
+            data = self._invoke(c, "get_file", f"{folder}/{HOSTNET_FILE}")
+        except DaemonError as e:
+            return unavailable(
+                f"no host network data on the host ({e.message}). Install the helper "
+                "trex-host-netinfo on the TRex host (wiki: Install TRex, step 7)."
+            )
+        return parse(data if isinstance(data, bytes | str) else str(data or ""))
 
 
 def _daemon_message(e: Exception) -> str:

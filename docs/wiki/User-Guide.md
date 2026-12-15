@@ -352,3 +352,36 @@ with the logs of switches and DUTs, set a time reference. On the **Server** page
   The GUI reads the read-only management socket of ptp4l, `/var/run/ptp4lro` (linuxptp 3.1
   and higher). For this socket, root permissions are not necessary. If the PTP domain is
   not 0, set the domain.
+
+**NTP servers from DHCP (#49):** Below the settings, the card shows the NTP servers that DHCP
+gave to the GUI host and to the TRex hosts (DHCP option 42). Click **Use <address>** to
+select a server, then click **Save and check**. The GUI reads this data from the helper
+`trex-host-netinfo` ([Install TRex, step 7](Install-TRex#step-7-optional-install-the-host-network-helper)).
+If no DHCP server sends option 42, the card shows *none*.
+
+## Host network (DHCP)
+
+On the **Server** page, the card *Host network (DHCP)* shows each connected server with a
+TRex daemon (#50). The host must have the helper `trex-host-netinfo`
+([Install TRex, step 7](Install-TRex#step-7-optional-install-the-host-network-helper)).
+
+- **Interfaces:** the IPv4 addresses, the DHCP server and the lease time, the gateway and the
+  NTP servers from DHCP.
+- **TRex ports:** for each port, the GUI finds the interface with the same MAC address and
+  tells if TRex can send with its address:
+
+  | Result | Why |
+  |---|---|
+  | ✔ usable | *Linux interface (af_packet)* port. Linux keeps the DHCP lease, TRex shares the interface. |
+  | ✖ not usable | *NIC (DPDK)* port: Linux loses the interface when TRex starts. Or the interface has no IPv4 address. |
+
+  Warnings: *ARP flux* (two interfaces in one subnet, refer to Install TRex, step 7), no
+  gateway from DHCP, a static address, old data (the helper does not run).
+
+- **Use for port N:** sets the port to L3 mode: the host's address is the port's own address,
+  and the next hop is the DHCP gateway (you can change it). TRex finds the MAC address of the
+  next hop with ARP. The port must be acquired and must not send traffic. The Logs page shows
+  *Port N: IPv4 address …, next hop …*.
+
+> **NOTE:** The streams of a profile keep their own IP addresses. To send from the DHCP
+> address, the profile must use it (for example as a tunable).

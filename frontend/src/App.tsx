@@ -11,6 +11,7 @@ import { portNames } from "./lib/portGroups";
 import { PortsPanel } from "./components/PortsPanel";
 import { RecordControl } from "./components/RecordControl";
 import { ReportsPage } from "./components/ReportsPage";
+import { HostNetworkCard } from "./components/HostNetworkCard";
 import { ServerDatabase } from "./components/ServerDatabase";
 import { TimeRefCard } from "./components/TimeRefCard";
 import { useTimeRef } from "./lib/timeRef";
@@ -378,6 +379,18 @@ export default function App() {
             }}
           />
         )}
+        {/* host network from DHCP (#50): servers in view whose TRex host has a daemon */}
+        {page === "server" &&
+          shown
+            .filter((s) => s.daemon)
+            .map((s) => (
+              <HostNetworkCard
+                key={s.id}
+                server={s}
+                ports={portsOf(s.id)}
+                onPortsChanged={() => void refreshPorts(s.id)}
+              />
+            ))}
         {page === "server" && connected.length > 0 && (
           <p className="muted">
             Next: acquire ports and start traffic on the{" "}

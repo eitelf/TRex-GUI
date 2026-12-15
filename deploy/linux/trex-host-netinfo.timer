@@ -1,0 +1,10 @@
+[Unit]
+Description=Update the host network data for the TRex GUI every 30 s
+
+[Timer]
+OnBootSec=15s
+OnUnitActiveSec=30s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

@@ -462,3 +462,66 @@ export interface TimeRefInfo {
   settings: TimeRefSettings;
   status: TimeRefStatus | null;
 }
+
+// --- host network from DHCP (#49, #50): the helper trex-host-netinfo on the host ------------
+export interface HostIpv4 {
+  address: string;
+  prefix: number;
+  /** set by a DHCP client (the address has a lifetime) */
+  dynamic: boolean;
+  valid_lft: number | null;
+}
+
+export interface HostDhcp {
+  server: string | null;
+  routers: string[];
+  ntp_servers: string[];
+  dns: string[];
+  lease_time: number | null;
+}
+
+export interface HostInterface {
+  name: string;
+  mac: string | null;
+  state: string | null;
+  ipv4: HostIpv4[];
+  gateway: string | null;
+  dhcp: HostDhcp | null;
+  arp_ignore: number | null;
+  arp_announce: number | null;
+}
+
+export interface HostNetwork {
+  available: boolean;
+  error: string | null;
+  hostname: string | null;
+  collected_at: number | null;
+  stale: boolean;
+  interfaces: HostInterface[];
+  ntp_servers: string[];
+}
+
+export interface PortHostIp {
+  port_id: number;
+  interface: string | null;
+  mac: string | null;
+  ipv4: string | null;
+  prefix: number | null;
+  dhcp: boolean;
+  gateway: string | null;
+  usable: boolean;
+  reason: string;
+  warnings: string[];
+  in_use: boolean;
+}
+
+export interface HostNetworkView {
+  network: HostNetwork;
+  ports: PortHostIp[];
+}
+
+export interface DhcpNtpServer {
+  address: string;
+  host: string;
+  interface: string;
+}

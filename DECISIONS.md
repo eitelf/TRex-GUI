@@ -1047,3 +1047,29 @@ Status values: `Accepted` · `Proposed` (awaiting user confirmation) · `Superse
 - **Per browser, not in the bridge:** like the other UI options (#44). The bridge keeps no
   per-user form state. Stored fields are checked field by field; a missing or wrongly typed
   field takes its default.
+
+## D-043 — Host network from DHCP: a helper on the host, read through the daemon (#49, #50)
+- **Date:** 2026-12-15 · **Status:** Accepted (user: "host helper" and "verdict + Use button")
+- **Problem:** the TRex daemon cannot tell the host's IP addresses or DHCP leases
+  (`get_file` reads only the TRex package and `/tmp/trex_files`; `get_devices_info` gives
+  NICs and drivers only). The GUI may not run commands on the host (D-001).
+- **Helper:** `deploy/linux/trex-host-netinfo` (Python 3 stdlib, systemd timer every 30 s, as
+  root, read-only on the host) writes JSON version 1 to `/tmp/trex_files/host_netinfo.json`
+  (read by the bridge with the daemon's `get_file`, also for a remote host) and to
+  `/run/trex-host-netinfo.json` (read by the bridge as a file for the GUI host's own NTP).
+  Sources: `ip -j addr/route` (the kernel's `dynamic` flag = DHCP), DHCP options from
+  `nmcli`, systemd-networkd leases or dhclient lease files. Subprocess calls are in the
+  helper, not in `src` (the API-only guard is unchanged).
+- **Verdict per TRex port** (`hostnet.port_verdicts`): the interface with the port's MAC.
+  af_packet + IPv4 = usable (Linux keeps the lease; TRex shares the interface); DPDK = not
+  usable (Linux loses the interface, the lease is not renewed); no IPv4 = not usable.
+  Warnings: ARP flux (another interface in the same subnet and arp_ignore < 1), no gateway,
+  static address, data older than 5 min.
+- **Use:** `POST /ports/ipv4` → `set_l3_mode(port, src, dst)`; TRex allows it only in service
+  mode, so the adapter switches service mode on for the call and back. Destination = the DHCP
+  gateway by default, editable. The profile's stream addresses are not changed.
+- **NTP from DHCP:** `GET /api/timeref/dhcp-ntp` lists option-42 servers of the GUI host and
+  of every TRex host with a daemon; the Time reference card offers them as choices. The lab's
+  DHCP server (2026-12-15) sends no option 42: the card says *none*.
+- The simulated ports report the driver `net_af_packet` (they behave like Linux-interface
+  ports); FakeDaemon gives helper data (host name containing `nohostnet`: none).

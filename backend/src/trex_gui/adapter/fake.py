@@ -9,6 +9,7 @@ It mimics the STL client semantics the GUI relies on:
 
 from __future__ import annotations
 
+import json
 import re
 import time
 from collections.abc import Callable, Sequence
@@ -109,6 +110,7 @@ class FakeTrexAdapter(TrexAdapter):
         self._version = version
         self._config: ConnectionConfig | None = None
         self._ports: dict[int, _Port] = {}
+        self._ipv4: dict[int, tuple[str, str]] = {}  # L3 mode (#50): port -> (src, dst)
         self._disc_wanted: set[int] = set()
         self._disc_identity = DiscoveryIdentity()
         self._disc_since: dict[int, float] = {}
@@ -229,7 +231,7 @@ class FakeTrexAdapter(TrexAdapter):
         return [
             PortInfo(
                 port_id=p.port_id,
-                driver="net_fake",
+                driver="net_af_packet",  # like Linux interface ports (#50)
                 description="Simulated port",
                 speed_gbps=p.speed_gbps,
                 link_up=not self._is_down(p.port_id),
@@ -238,7 +240,7 @@ class FakeTrexAdapter(TrexAdapter):
                 state=p.state,
                 service_mode=p.service_mode,
                 src_mac=f"02:00:00:00:00:{p.port_id:02x}",
-                src_ipv4=f"10.0.{p.port_id}.1",
+                src_ipv4=self._ipv4.get(p.port_id, (f"10.0.{p.port_id}.1", ""))[0],
                 stream_count=p.stream_count,
                 **self._discovery_fields(p.port_id),
             )
@@ -270,6 +272,12 @@ class FakeTrexAdapter(TrexAdapter):
     def set_service_mode(self, ports: Sequence[int], enabled: bool) -> None:
         for p in self._owned(ports):
             p.service_mode = enabled
+
+    def set_port_ipv4(self, port: int, src_ipv4: str, dst_ipv4: str) -> None:
+        for p in self._owned([port]):
+            if p.state in (PortState.TRANSMITTING, PortState.PAUSED):
+                raise InvalidStateError(f"port {p.port_id} is transmitting")
+            self._ipv4[p.port_id] = (src_ipv4, dst_ipv4)
 
     # --- traffic ----------------------------------------------------------------------
     def load_profile(self, request: ProfileRequest) -> None:
@@ -729,6 +737,58 @@ def fake_trex_mode(host: str) -> str | None:
     return "ASTF" if "astf" in host.lower() else "STL"
 
 
+def fake_host_netinfo(now: float | None = None) -> dict[str, Any]:
+    """The helper's JSON (#49, #50) for the simulated host: management by DHCP with an NTP
+    server, test ports 0 and 1 as af_packet interfaces (MACs of the fake ports) with DHCP
+    leases in one subnet, arp_ignore=0 (ARP flux warning)."""
+    lease = {
+        "server": "192.0.2.5",
+        "routers": ["198.51.100.1"],
+        "ntp_servers": [],
+        "dns": ["192.0.2.5"],
+        "lease_time": 14400,
+    }
+    return {
+        "version": 1,
+        "hostname": "demo-trex",
+        "collected_at": time.time() if now is None else now,
+        "interfaces": [
+            {
+                "name": "eth0",
+                "mac": "52:54:00:12:34:56",
+                "state": "UP",
+                "ipv4": [
+                    {"address": "192.0.2.20", "prefix": 24, "dynamic": True, "valid_lft": 80000}
+                ],
+                "gateway": "192.0.2.1",
+                "dhcp": {**lease, "routers": ["192.0.2.1"], "ntp_servers": ["192.0.2.123"]},
+                "arp_ignore": 0,
+                "arp_announce": 0,
+            },
+            *(
+                {
+                    "name": f"enp1s0f{i}",
+                    "mac": f"02:00:00:00:00:{i:02x}",
+                    "state": "UP",
+                    "ipv4": [
+                        {
+                            "address": f"198.51.100.{11 + i}",
+                            "prefix": 24,
+                            "dynamic": True,
+                            "valid_lft": 14000,
+                        }
+                    ],
+                    "gateway": "198.51.100.1",
+                    "dhcp": lease,
+                    "arp_ignore": 0,
+                    "arp_announce": 0,
+                }
+                for i in (0, 1)
+            ),
+        ],
+    }
+
+
 class FakeDaemon:
     """Simulated trex_daemon_server for demo mode and tests. A host name containing
     "nodaemon" has no daemon; one containing "nocfg" has no platform config (#41)."""
@@ -803,6 +863,19 @@ class FakeDaemon:
 
         self._check()
         return nics_from_devices(FAKE_DEVICES)
+
+    def host_network(self) -> Any:
+        """#50: a host whose name contains "nohostnet" has no helper data."""
+        from ..hostnet import parse, unavailable
+
+        self._check()
+        if "nohostnet" in self.host.lower():
+            return unavailable(
+                "no host network data on the host (Can't get requested file "
+                "/tmp/trex_files/host_netinfo.json). Install the helper trex-host-netinfo on "
+                "the TRex host (wiki: Install TRex, step 7)."
+            )
+        return parse(json.dumps(fake_host_netinfo()))
 
     def host_config(self) -> Any:
         from .trex_config import HostTrexConfig, parse_yaml

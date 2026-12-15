@@ -115,6 +115,10 @@ Each setting is also a command-line option of `trex-gui` (refer to `trex-gui --h
 | `TREX_GUI_PROFILE_DIRS` | `--profile-dir` | — | More profile directories for the profile library. In the environment variable, put `:` or `;` between the directories. |
 | `TREX_GUI_DEMO=1` | `--demo` | off | Use a simulated TRex. |
 
+To show the NTP servers that DHCP gave to the GUI host in the *Time reference*, install the
+helper `trex-host-netinfo` also on the GUI host, if it is not a TRex host
+([Install TRex, step 7](Install-TRex#step-7-optional-install-the-host-network-helper)).
+
 The API documentation (Swagger UI) is at `http://<server>/api/docs`. In the GUI, click
 **API docs** in the top bar (next to **Theme**).
 

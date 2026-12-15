@@ -63,6 +63,13 @@ from ..adapter.trex_config import (
     parse_yaml,
     render_yaml,
 )
+from ..hostnet import (
+    DhcpNtpServer,
+    HostNetworkView,
+    port_verdicts,
+)
+from ..hostnet import ntp_servers as dhcp_ntp_servers
+from ..hostnet import parse as parse_host_network
 from ..profiles import ProfileCatalog, ProfileLibrary
 from ..reports.model import RecordingStatus, ReportInfo, Sample, Setup
 from ..reports.store import ReportStore
@@ -133,6 +140,9 @@ class BridgeSettings:
     # time reference (#39): GUI-wide NTP/PTP setting; None = in memory only (tests)
     timeref_file: Path | None = None
     timeref_interval: float = 60.0  # seconds between measurements
+    # host network (#49): the GUI host's own helper data (/run/trex-host-netinfo.json);
+    # None = not read (tests)
+    host_netinfo_file: Path | None = None
 
 
 # --- request / response bodies --------------------------------------------------------
@@ -157,6 +167,14 @@ class StopBody(PortsBody):
 
 class ServiceModeBody(PortsBody):
     enabled: bool
+
+
+class PortIpv4Body(BaseModel):
+    """L3 mode of one port (#50): its own address and the next hop (gateway)."""
+
+    port: int = Field(ge=0)
+    src_ipv4: ipaddress.IPv4Address
+    dst_ipv4: ipaddress.IPv4Address
 
 
 class UpdateBody(PortsBody):
@@ -582,6 +600,30 @@ def create_app(
     async def check_timeref_now() -> TimeRefInfo:
         await check_timeref()
         return TimeRefInfo(settings=timeref.settings, status=timeref.status)
+
+    @app.get("/api/timeref/dhcp-ntp", response_model=list[DhcpNtpServer])
+    async def timeref_dhcp_ntp() -> list[DhcpNtpServer]:
+        """NTP servers that DHCP gave to the GUI host (its helper file) and to the TRex hosts
+        (their helper data, read through the daemon) (#49). Hosts without data are left out."""
+        found: list[DhcpNtpServer] = []
+        local = settings.host_netinfo_file
+        if local is not None:
+            try:
+                text = await asyncio.to_thread(local.read_text, encoding="utf-8")
+                found += dhcp_ntp_servers(parse_host_network(text), "GUI server")
+            except OSError:
+                pass  # no helper on the GUI host
+
+        async def of(e: ServerEntry) -> list[DhcpNtpServer]:
+            try:
+                net = await asyncio.to_thread(daemon_of(e).host_network)
+            except TrexGuiError:
+                return []
+            return dhcp_ntp_servers(net, e.name)
+
+        for part in await asyncio.gather(*(of(e) for e in store.list() if e.daemon)):
+            found += part
+        return found
 
     @app.get("/api/health")
     async def health() -> dict[str, str]:
@@ -1121,6 +1163,35 @@ def create_app(
     @app.post("/api/servers/{sid}/ports/service-mode", status_code=204, responses=errors)
     async def service_mode(sid: str, body: ServiceModeBody) -> None:
         await call(sid, "set_service_mode", body.ports, body.enabled)
+
+    # --- host network from DHCP (#50) --------------------------------------------------
+    @app.get("/api/servers/{sid}/host-network", response_model=HostNetworkView, responses=errors)
+    async def host_network(sid: str) -> HostNetworkView:
+        """IP addresses and DHCP leases of the TRex host (the helper on the host writes them,
+        the daemon gives them) and, per TRex port, if TRex can send with the host's address
+        of the same interface."""
+        net = await asyncio.to_thread(daemon_of(store.get(sid)).host_network)
+        ports = await call(sid, "get_ports") if sessions.is_connected(sid) else []
+        return HostNetworkView(
+            network=net, ports=port_verdicts(net, ports) if net.available else []
+        )
+
+    @app.post("/api/servers/{sid}/ports/ipv4", status_code=204, responses=errors)
+    async def port_ipv4(sid: str, body: PortIpv4Body) -> None:
+        """Give a port an IPv4 address and a next hop (L3 mode, #50)."""
+        src, dst = str(body.src_ipv4), str(body.dst_ipv4)
+        await call(sid, "set_port_ipv4", body.port, src, dst)
+        await hub.record(
+            [
+                Event(
+                    timestamp=time.time(),
+                    severity=EventSeverity.INFO,
+                    source="bridge",
+                    message=f"Port {body.port}: IPv4 address {src}, next hop {dst} (L3 mode)",
+                    server=sid,
+                )
+            ]
+        )
 
     # --- traffic ----------------------------------------------------------------------
     @app.post("/api/servers/{sid}/traffic/profile", status_code=204, responses=errors)

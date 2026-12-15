@@ -90,6 +90,9 @@ silently drifting.
 - **Fresh hosts need no manual setup; the GUI host manages it** (#42, 2026-12-11): when a
   feature needs a host setting (e.g. promiscuous mode for LLDP/CDP on af_packet ports), the
   GUI sets it via the TRex API where possible — documentation alone is not enough.
+- **Host data the daemon cannot give comes from a small read-only helper on the host**
+  (#49/#50, 2026-12-15): read through the daemon, never by SSH or commands from the GUI.
+  The GUI tells per port if the host's DHCP address is usable and can apply it (D-043).
 - **Traffic forms stay until the profile is unloaded** (#48, 2026-12-15): profile, tunables,
   multiplier and options survive page changes and reloads; only Remove all streams / Clear
   profile resets them (D-042).

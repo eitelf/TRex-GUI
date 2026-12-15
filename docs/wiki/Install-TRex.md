@@ -100,8 +100,10 @@ If the GUI server runs on the TRex host, this step is not necessary.
 2. Make sure that the links are up: `ip -br link`. A port without a link shows `NO-CARRIER`
    or `DOWN`.
 
-> **NOTE:** You do not set an IP address on the test ports in Linux. TRex uses the addresses
-> of the TRex config.
+> **NOTE:** Usually you do not set an IP address on the test ports in Linux. TRex uses the
+> addresses of the TRex config. On *Linux interface (af_packet)* ports, Linux can also keep a
+> DHCP lease on the test port (for example with NetworkManager). Then TRex can send with this
+> address, and the switches and Catalyst Center see a DHCP client. Refer to step 7.
 
 ## Step 6. Make the TRex config
 
@@ -114,6 +116,56 @@ If you want to make the file on the host, use the tool of TRex:
 
 > **WARNING:** Do not give the management card to TRex. TRex takes the card away from Linux,
 > and you lose the connection to the host.
+
+## Step 7 (optional). Install the host network helper
+
+The TRex daemon cannot tell the GUI the IP addresses of the host. The helper
+`trex-host-netinfo` writes the addresses and the DHCP leases of the host every 30 s (#49, #50,
+D-043). The GUI reads them through the daemon. Then the GUI shows:
+
+- On the **Server** page, *Host network (DHCP)*: the IP address of each interface, the DHCP
+  server, the gateway and the NTP servers from DHCP. For each TRex port, the GUI tells if TRex
+  can send with the host's address of this interface, and it can set the port to this address.
+- In the *Time reference*: the NTP servers from DHCP, as choices.
+
+The helper is part of the GUI source (`deploy/linux`). It uses only Python 3. It reads the
+data with `ip`, `nmcli` (NetworkManager), the lease files of systemd-networkd or of dhclient.
+It changes nothing on the host. Copy the three files from the GUI source to the TRex host
+(here from `/opt/trex-gui/src` on the GUI server), then do these commands on the TRex host:
+
+```sh
+sudo install -m 755 trex-host-netinfo /usr/local/sbin/trex-host-netinfo
+sudo install -m 644 trex-host-netinfo.service trex-host-netinfo.timer /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now trex-host-netinfo.timer
+sudo /usr/local/sbin/trex-host-netinfo --print | head -20   # make sure that it shows the interfaces
+```
+
+The helper writes `/tmp/trex_files/host_netinfo.json` (the files folder of the TRex daemon)
+and `/run/trex-host-netinfo.json`.
+
+### Use the DHCP address of a test port for traffic
+
+1. On the TRex host, let Linux get a DHCP lease on the test port (af_packet ports only).
+   With NetworkManager, a connection with *IPv4: automatic (DHCP)* on the interface does this.
+2. If two or more interfaces of the host are in the same subnet, stop *ARP flux*. Without
+   these settings, Linux can answer ARP for the address of one port on a different port:
+
+   ```sh
+   printf '%s\n' 'net.ipv4.conf.all.arp_ignore = 1' 'net.ipv4.conf.all.arp_announce = 2' |
+     sudo tee /etc/sysctl.d/90-trex-arp.conf
+   sudo sysctl --system
+   ```
+
+3. In the GUI, on the **Server** page, acquire the port and click **Use for port N** in
+   *Host network (DHCP)*. Refer to [User guide](User-Guide#host-network-dhcp).
+
+> **NOTE:** Linux also gets the packets that are sent to this address and answers them (for
+> example *ICMP port unreachable* for UDP). The streams of a profile keep their own IP
+> addresses. To send from the DHCP address, the profile must use it (for example as a
+> tunable).
+
+> **CAUTION:** A *NIC (DPDK)* port cannot use the DHCP address of the host. When TRex starts,
+> Linux loses the interface and cannot renew the lease.
 
 ## Next step
 

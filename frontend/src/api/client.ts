@@ -9,6 +9,8 @@ import type {
   AstfStats,
   ErrorCode,
   HostTrexConfig,
+  HostNetworkView,
+  DhcpNtpServer,
   ImportResult,
   NicInfo,
   TrexConfig,
@@ -106,6 +108,10 @@ export function serverApi(id: string) {
     reset: (ports: number[]) => post(`${b}/ports/reset`, { ports }),
     serviceMode: (ports: number[], enabled: boolean) =>
       post(`${b}/ports/service-mode`, { ports, enabled }),
+    // host network from DHCP (#50): IPs per interface; a port can send with the host's IP
+    hostNetwork: () => request<HostNetworkView>("GET", `${b}/host-network`),
+    setPortIpv4: (port: number, src_ipv4: string, dst_ipv4: string) =>
+      post(`${b}/ports/ipv4`, { port, src_ipv4, dst_ipv4 }),
 
     loadProfile: (req: ProfileRequest) => post(`${b}/traffic/profile`, req),
     removeStreams: (ports: number[]) => post(`${b}/traffic/remove-streams`, { ports }),
@@ -136,6 +142,8 @@ export const api = {
   timeRef: () => request<TimeRefInfo>("GET", "/timeref"),
   setTimeRef: (s: TimeRefSettings) => request<TimeRefInfo>("PUT", "/timeref", s),
   checkTimeRef: () => post<TimeRefInfo>("/timeref/check"),
+  // NTP servers that DHCP gave to the GUI host and the TRex hosts (#49)
+  timeRefDhcpNtp: () => request<DhcpNtpServer[]>("GET", "/timeref/dhcp-ntp"),
   // TRex platform config (#41): check a config and make its YAML; read a YAML file
   checkTrexConfig: (config: TrexConfig) =>
     post<TrexConfigCheck>("/trex-config/check", { config }),

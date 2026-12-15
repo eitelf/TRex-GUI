@@ -19,6 +19,7 @@ from urllib.parse import quote
 from . import __version__
 from .adapter import FakeAstfAdapter, FakeTrexAdapter, TrexAdapter
 from .adapter.daemon import DaemonSettings
+from .hostnet import LOCAL_HOSTNET_FILE
 from .profiles import default_sources
 from .servers import ServerEntryIn
 from .service.api import BridgeSettings, create_app, is_loopback
@@ -233,6 +234,7 @@ def build_settings(args: argparse.Namespace) -> BridgeSettings:
         servers_file=data_dir / ("servers-demo.json" if args.demo else "servers.json"),
         reports_dir=data_dir / ("reports-demo" if args.demo else "reports"),  # (#31)
         timeref_file=data_dir / "timeref.json",  # NTP/PTP reference (#39)
+        host_netinfo_file=Path(LOCAL_HOSTNET_FILE),  # DHCP data of this host (#49)
         seed_servers=seed,
     )
 

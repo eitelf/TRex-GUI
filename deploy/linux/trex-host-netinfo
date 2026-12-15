@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""trex-host-netinfo: write the IP addresses and DHCP leases of this host as JSON (#49, #50).
+
+The TRex daemon cannot tell the GUI the host's addresses. This helper runs every 30 s
+(trex-host-netinfo.timer) as root and writes the same JSON to two files:
+
+- <files dir>/host_netinfo.json (default /tmp/trex_files, the TRex daemon's files folder):
+  the GUI server reads it through the daemon (get_file), also from a remote host;
+- /run/trex-host-netinfo.json (readable by all): the GUI server on this host reads it for
+  the NTP servers of its time reference.
+
+Sources: "ip -j addr/route" for addresses and gateways; the DHCP options from NetworkManager
+(nmcli), systemd-networkd (/run/systemd/netif/leases) or dhclient lease files. Standard
+library only. It changes nothing on the host.
+"""
+
+from __future__ import annotations
+
+import argparse
+import glob
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+VERSION = 1
+LOCAL_FILE = "/run/trex-host-netinfo.json"
+FILE_NAME = "host_netinfo.json"
+
+
+def run(args: list[str]) -> str | None:
+    if shutil.which(args[0]) is None:
+        return None
+    try:
+        return subprocess.run(args, capture_output=True, text=True, timeout=10, check=True).stdout
+    except (subprocess.SubprocessError, OSError):
+        return None
+
+
+def _split(v: str) -> list[str]:
+    return [x for x in re.split(r"[\s,]+", v.strip().rstrip(";")) if x]
+
+
+def _int(v: str | None) -> int | None:
+    try:
+        return int(str(v).strip().rstrip(";")) if v is not None else None
+    except ValueError:
+        return None
+
+
+def dhcp_from_nmcli(text: str) -> dict | None:
+    """'DHCP4.OPTION[3]:dhcp_server_identifier = 172.20.101.5' lines (nmcli -t)."""
+    opts: dict[str, str] = {}
+    for line in text.splitlines():
+        m = re.match(r"^DHCP4\.OPTION\[\d+\]:\s*([A-Za-z0-9_]+)\s*=\s*(.*)$", line.strip())
+        if m:
+            opts[m.group(1)] = m.group(2).strip()
+    if "ip_address" not in opts and "dhcp_server_identifier" not in opts:
+        return None
+    return {
+        "server": opts.get("dhcp_server_identifier"),
+        "routers": _split(opts.get("routers", "")),
+        "ntp_servers": _split(opts.get("ntp_servers", "")),
+        "dns": _split(opts.get("domain_name_servers", "")),
+        "lease_time": _int(opts.get("dhcp_lease_time")),
+    }
+
+
+def dhcp_from_networkd(text: str) -> dict | None:
+    """A systemd-networkd lease file (/run/systemd/netif/leases/<ifindex>): KEY=VALUE."""
+    kv = {}
+    for line in text.splitlines():
+        if "=" in line and not line.startswith("#"):
+            k, _, v = line.partition("=")
+            kv[k.strip()] = v.strip()
+    if "ADDRESS" not in kv:
+        return None
+    return {
+        "server": kv.get("SERVER_ADDRESS"),
+        "routers": _split(kv.get("ROUTER", "")),
+        "ntp_servers": _split(kv.get("NTP", "")),
+        "dns": _split(kv.get("DNS", "")),
+        "lease_time": _int(kv.get("LIFETIME")),
+    }
+
+
+def dhcp_from_dhclient(text: str, iface: str) -> dict | None:
+    """The last 'lease { interface "<iface>"; ... }' block of a dhclient lease file."""
+    last = None
+    for block in re.findall(r"lease\s*\{(.*?)\}", text, re.S):
+        if re.search(rf'interface\s+"{re.escape(iface)}"\s*;', block):
+            last = block
+    if last is None:
+        return None
+
+    def opt(name: str) -> str:
+        m = re.search(rf"option\s+{re.escape(name)}\s+([^;]*);", last)
+        return m.group(1) if m else ""
+
+    return {
+        "server": opt("dhcp-server-identifier") or None,
+        "routers": _split(opt("routers")),
+        "ntp_servers": _split(opt("ntp-servers")),
+        "dns": _split(opt("domain-name-servers")),
+        "lease_time": _int(opt("dhcp-lease-time") or None),
+    }
+
+
+def _sysctl(iface: str, key: str) -> int | None:
+    vals = []
+    for scope in ("all", iface):
+        try:
+            with open(f"/proc/sys/net/ipv4/conf/{scope}/{key}") as f:
+                vals.append(int(f.read().strip()))
+        except (OSError, ValueError):
+            pass
+    return max(vals) if vals else None
+
+
+def build(
+    addrs: list,
+    routes: list,
+    dhcp: dict,
+    sysctl=_sysctl,
+    hostname: str | None = None,
+    now: float | None = None,
+) -> dict:
+    """The JSON document from 'ip -j addr', 'ip -j route show default' and DHCP options."""
+    gw = {}
+    for r in routes:
+        if r.get("dev") and r.get("gateway") and r.get("dev") not in gw:
+            gw[r["dev"]] = r["gateway"]
+    interfaces = []
+    for a in addrs:
+        name = a.get("ifname")
+        if not name or a.get("link_type") == "loopback":
+            continue
+        ipv4 = [
+            {
+                "address": x["local"],
+                "prefix": int(x.get("prefixlen", 32)),
+                "dynamic": bool(x.get("dynamic", False)),
+                "valid_lft": None
+                if x.get("valid_life_time") in (None, 4294967295)
+                else int(x["valid_life_time"]),
+            }
+            for x in a.get("addr_info", [])
+            if x.get("family") == "inet" and x.get("local")
+        ]
+        interfaces.append(
+            {
+                "name": name,
+                "mac": a.get("address"),
+                "state": a.get("operstate"),
+                "ipv4": ipv4,
+                "gateway": gw.get(name),
+                "dhcp": dhcp.get(name),
+                "arp_ignore": sysctl(name, "arp_ignore"),
+                "arp_announce": sysctl(name, "arp_announce"),
+            }
+        )
+    return {
+        "version": VERSION,
+        "hostname": hostname or socket.gethostname(),
+        "collected_at": time.time() if now is None else now,
+        "interfaces": interfaces,
+    }
+
+
+def collect() -> dict:
+    addrs = json.loads(run(["ip", "-j", "addr", "show"]) or "[]")
+    routes = json.loads(run(["ip", "-j", "-4", "route", "show", "default"]) or "[]")
+    dhcp: dict = {}
+    for a in addrs:
+        name, index = a.get("ifname"), a.get("ifindex")
+        if not name or a.get("link_type") == "loopback":
+            continue
+        found = None
+        out = run(["nmcli", "-t", "-f", "DHCP4.OPTION", "device", "show", name])
+        if out:
+            found = dhcp_from_nmcli(out)
+        if found is None and index is not None:
+            try:
+                with open(f"/run/systemd/netif/leases/{index}") as f:
+                    found = dhcp_from_networkd(f.read())
+            except OSError:
+                pass
+        if found is None:
+            for path in sorted(
+                glob.glob("/var/lib/dhcp/dhclient*.lease*")
+                + glob.glob("/var/lib/dhclient/*.lease*"),
+                key=lambda p: os.path.getmtime(p),
+            ):
+                try:
+                    with open(path) as f:
+                        found = dhcp_from_dhclient(f.read(), name) or found
+                except OSError:
+                    pass
+        if found is not None:
+            dhcp[name] = found
+    return build(addrs, routes, dhcp)
+
+
+def write(path: str, data: dict, mode: int) -> None:
+    folder = os.path.dirname(path)
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".host_netinfo.", dir=folder)
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(data, f, indent=1)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("--files-dir", default="/tmp/trex_files", help="TRex daemon files folder")
+    p.add_argument("--local-file", default=LOCAL_FILE, help="copy for the GUI on this host")
+    p.add_argument("--print", action="store_true", help="print the JSON, write nothing")
+    args = p.parse_args(argv)
+    data = collect()
+    if args.print:
+        json.dump(data, sys.stdout, indent=1)
+        print()
+        return 0
+    write(os.path.join(args.files_dir, FILE_NAME), data, 0o644)
+    write(args.local_file, data, 0o644)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -456,6 +456,21 @@ class STLAdapter(TrexAdapter):
     def set_service_mode(self, ports: Sequence[int], enabled: bool) -> None:
         self._c().set_service_mode(ports=list(ports), enabled=enabled)
 
+    @_translated
+    def set_port_ipv4(self, port: int, src_ipv4: str, dst_ipv4: str) -> None:
+        """L3 mode (#50): the port's own address and its next hop; TRex resolves the next
+        hop's MAC address with ARP. TRex allows this only in service mode: switched on for
+        the call if it is off."""
+        c = self._c()
+        was_on = bool(c.get_port(port).is_service_mode_on())
+        if not was_on:
+            c.set_service_mode(ports=[port], enabled=True)
+        try:
+            c.set_l3_mode(port, src_ipv4, dst_ipv4)
+        finally:
+            if not was_on:
+                c.set_service_mode(ports=[port], enabled=False)
+
     # --- traffic ----------------------------------------------------------------------
     @_translated
     def load_profile(self, request: ProfileRequest) -> None:

@@ -47,6 +47,13 @@ PAIRS = {
     "TrexConfigCheck": "TrexConfigCheck",
     "HostTrexConfig": "HostTrexConfig",
     "NicInfo": "NicInfo",
+    "HostIpv4": "HostIpv4",  # (#49, #50)
+    "HostDhcp": "HostDhcp",
+    "HostInterface": "HostInterface",
+    "HostNetwork": "HostNetwork",
+    "PortHostIp": "PortHostIp",
+    "HostNetworkView": "HostNetworkView",
+    "DhcpNtpServer": "DhcpNtpServer",
 }
 
 

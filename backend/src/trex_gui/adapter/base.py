@@ -55,6 +55,12 @@ class TrexAdapter(ABC):
     @abstractmethod
     def set_service_mode(self, ports: Sequence[int], enabled: bool) -> None: ...
 
+    def set_port_ipv4(self, port: int, src_ipv4: str, dst_ipv4: str) -> None:
+        """Give the port an IPv4 address and a next hop (L3 mode, #50)."""
+        from .errors import InvalidStateError
+
+        raise InvalidStateError("this adapter cannot set port addresses")
+
     # --- traffic ----------------------------------------------------------------------
     @abstractmethod
     def load_profile(self, request: ProfileRequest) -> None: ...
