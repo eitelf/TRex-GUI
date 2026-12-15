@@ -425,8 +425,23 @@ tr.selected td {
   gap: 12px;
 }
 
-.theme-picker {
+.topbar-end {
   margin-left: auto;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.api-docs-link {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.api-docs-link:hover {
+  color: inherit;
+}
+
+.theme-picker {
   display: flex;
   gap: 6px;
   align-items: center;
@@ -774,7 +789,7 @@ a {
     order: 10;
     width: 100%;
   }
-  .theme-picker {
+  .topbar-end {
     margin-left: 0;
   }
 }

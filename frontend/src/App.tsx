@@ -33,6 +33,9 @@ import { applyTheme, loadThemeChoice, saveThemeChoice, type ThemeChoice } from "
 
 const UI_ONLY_CODES = new Set<ErrorCode>(["network_error", "validation_error", "unauthorized"]);
 
+/** The Swagger UI of the bridge (FastAPI docs_url, service/api.py). */
+const API_DOCS_URL = "/api/docs";
+
 const THEMES: { value: ThemeChoice; label: string }[] = [
   { value: "system", label: "System" },
   { value: "light", label: "Light" },
@@ -320,20 +323,32 @@ export default function App() {
         {connected.length > 0 && (
           <StopAllButton targets={stopTargets} busy={busy} onStop={requestStop} />
         )}
-        <label className="theme-picker">
-          Theme
-          <select
-            aria-label="Theme"
-            value={theme}
-            onChange={(e) => setTheme(e.target.value as ThemeChoice)}
+        <div className="topbar-end">
+          {/* Swagger UI of the bridge (#47) */}
+          <a
+            className="api-docs-link"
+            href={API_DOCS_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            title="REST API documentation of the GUI server (Swagger UI), in a new tab"
           >
-            {THEMES.map((t) => (
-              <option key={t.value} value={t.value}>
-                {t.label}
-              </option>
-            ))}
-          </select>
-        </label>
+            API docs
+          </a>
+          <label className="theme-picker">
+            Theme
+            <select
+              aria-label="Theme"
+              value={theme}
+              onChange={(e) => setTheme(e.target.value as ThemeChoice)}
+            >
+              {THEMES.map((t) => (
+                <option key={t.value} value={t.value}>
+                  {t.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
       </header>
       <main className="content" ref={mainRef} tabIndex={-1} aria-label={`${page} page`}>
         {error && <ErrorBanner error={error} onClose={() => setError(null)} />}

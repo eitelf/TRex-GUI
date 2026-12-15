@@ -37,6 +37,17 @@ describe("pages (#17)", () => {
     expect(document.title).toBe("Server · TRex GUI");
   });
 
+  it("links the API docs (Swagger UI) next to the Theme picker, in a new tab (#47)", () => {
+    installFakeBridge();
+    render(<App />);
+    const a = screen.getByRole("link", { name: "API docs" });
+    expect(a).toHaveAttribute("href", "/api/docs");
+    expect(a).toHaveAttribute("target", "_blank");
+    expect(a).toHaveAttribute("rel", "noopener noreferrer");
+    expect(nav()).not.toContainElement(a);
+    expect(a.parentElement).toContainElement(screen.getByRole("combobox", { name: "Theme" }));
+  });
+
   it("each page shows only its own content; hash URLs work (bookmark / back)", async () => {
     installFakeBridge({ connected: true, ports: [port(0)] });
     render(<App />);

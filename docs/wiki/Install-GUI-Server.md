@@ -115,7 +115,8 @@ Each setting is also a command-line option of `trex-gui` (refer to `trex-gui --h
 | `TREX_GUI_PROFILE_DIRS` | `--profile-dir` | — | More profile directories for the profile library. In the environment variable, put `:` or `;` between the directories. |
 | `TREX_GUI_DEMO=1` | `--demo` | off | Use a simulated TRex. |
 
-The API documentation is at `http://<server>/api/docs`.
+The API documentation (Swagger UI) is at `http://<server>/api/docs`. In the GUI, click
+**API docs** in the top bar (next to **Theme**).
 
 ## Update
 
