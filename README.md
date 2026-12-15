@@ -15,7 +15,10 @@ The GUI has these functions:
 - It shows LLDP/CDP neighbors and an event log.
 - It starts and stops TRex with the TRex daemon, and it makes the TRex config for you.
 - It records tests and makes PDF reports.
-- It compares its clock with an NTP or PTP time reference.
+- It compares its clock with an NTP or PTP time reference. It offers the NTP servers from
+  DHCP as choices.
+- It shows the DHCP addresses of the TRex hosts. It tells if TRex can send with them, and it
+  can set a port to such an address.
 
 > **WARNING:** The GUI has no login. Use the GUI only on a trusted lab network (D-015).
 

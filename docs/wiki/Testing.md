@@ -11,6 +11,10 @@ cd backend && python -m pytest              # backend, with the API contract of 
 cd frontend && npm test && npm run lint && npm run typecheck && npm run build
 ```
 
+`backend/tests/test_hostnet.py` also tests the host helper `deploy/linux/trex-host-netinfo`
+(the parsers for NetworkManager, systemd-networkd and dhclient, and the JSON). Ruff checks the
+helper too: `ruff check . ../deploy/linux/trex-host-netinfo` (in `backend`).
+
 ## TRex test server (Docker)
 
 The test image runs TRex v3.08 in software mode. A shared-memory (memif) link connects port 0
@@ -95,6 +99,8 @@ with TRex ([Install TRex](Install-TRex)):
   `sudo python3 trex_server.py -p 8095 -t /opt/trex/v3.08 -f /tmp/trex_files_probe` (in
   `automation/trex_control_plane/server` of the release). Give the test TRex its own
   `prefix`, ZMQ ports and cores, and a veth pair as ports.
+- To examine the host helper without a change on the host, do
+  `python3 deploy/linux/trex-host-netinfo --print`. It shows the JSON and writes no file.
 - Record the results of the live test in the decision (D-number) of the change.
 
 ## CI jobs

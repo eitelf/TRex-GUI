@@ -8,7 +8,8 @@ introduction, refer to [First steps](First-Steps).
 
 The UI has five pages:
 
-- **Server:** the server database, the connection and the server data.
+- **Server:** the server database, the connection, the server data, the time reference and
+  the host network (DHCP).
 - **Traffic Profile:** the ports, the port groups, the profile library, and the start and
   stop of each group.
 - **Telemetry:** separate cards for these data:
@@ -20,6 +21,12 @@ The UI has five pages:
 - **Reports:** the PDF test reports.
 
 You can bookmark each page, for example `http://<host>/#/traffic`.
+
+At the right end of the top bar:
+
+- **API docs** opens the REST API documentation of the GUI server (Swagger UI,
+  `/api/docs`) in a new tab (#47).
+- **Theme** selects the light or the dark theme, or the theme of the system.
 
 ## Servers and the dashboard
 

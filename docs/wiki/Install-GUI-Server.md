@@ -134,6 +134,15 @@ sudo systemctl restart trex-gui
 > **NOTE:** A restart of the GUI closes the connections to the TRex servers. TRex continues
 > to run. Connect again on the Server page.
 
+If a host has the helper `trex-host-netinfo`, install the helper of the new version on that
+host again ([Install TRex, step 7](Install-TRex#step-7-optional-install-the-host-network-helper)).
+The files are in `/opt/trex-gui/src/deploy/linux`. On the GUI server, if it is also the TRex
+host:
+
+```sh
+sudo install -m 755 /opt/trex-gui/src/deploy/linux/trex-host-netinfo /usr/local/sbin/
+```
+
 ## Run without systemd
 
 For a quick test with your own user, do these steps:

@@ -23,6 +23,24 @@ The bridge has three layers (D-002): the **adapter** (`backend/src/trex_gui/adap
 only code that uses the TRex client. The **service** (`backend/src/trex_gui/service`) has the
 REST/WebSocket API. The **UI** (`frontend/`) uses only this API.
 
+**Host data that the daemon cannot give (D-043):** the IP addresses and DHCP leases of a
+TRex host come from the helper `deploy/linux/trex-host-netinfo` on that host. The helper is a
+Python 3 script (standard library only) that a systemd timer starts every 30 s. It writes
+JSON version 1 into the daemon's files folder (`/tmp/trex_files/host_netinfo.json`) and into
+`/run/trex-host-netinfo.json`. The bridge reads the first file with the daemon's `get_file`
+(`OfficialDaemon.host_network`) and the second file as a local file (NTP of the GUI host).
+`backend/src/trex_gui/hostnet.py` reads the JSON and makes the verdict for each TRex port
+(`port_verdicts`). The helper runs commands (`ip`, `nmcli`); the code in `src` does not.
+
+| Endpoint | Function |
+|---|---|
+| `GET /api/servers/{id}/host-network` | The interfaces of the host and the verdict for each TRex port (#50) |
+| `POST /api/servers/{id}/ports/ipv4` | L3 mode of a port: `set_l3_mode` in service mode (#50) |
+| `GET /api/timeref/dhcp-ntp` | The NTP servers from DHCP of the GUI host and the TRex hosts (#49) |
+
+The simulated adapter (`--demo`, tests) reports the driver `net_af_packet` for its ports, and
+`FakeDaemon` gives helper data (a host name that contains `nohostnet` gives no data).
+
 ## Prerequisites
 
 You must have a Linux host (Ubuntu 22.04, Ubuntu 24.04 or a similar distribution) with
@@ -97,7 +115,9 @@ For all the options, refer to [Install the GUI server: Settings](Install-GUI-Ser
 - Use Conventional Commits with `Refs #n` or `Fixes #n`.
 - All CI jobs must pass before you push. Refer to [Testing](Testing#ci-jobs).
 - The GUI controls TRex only with the `@client_api` methods of the official client. It does
-  not read CLI output and it does not start processes. Tests make sure of this (D-001).
+  not read CLI output and it does not start processes. Tests make sure of this (D-001). The
+  host helper `deploy/linux/trex-host-netinfo` runs on the TRex host, not in the GUI. It is
+  the only code that starts processes (D-043).
 - Record each decision in
   [DECISIONS.md](https://github.com/eitelf/TRex-GUI/blob/main/DECISIONS.md) (date, reason,
   rejected alternatives).

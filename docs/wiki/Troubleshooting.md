@@ -201,3 +201,39 @@ These changes do **not** solve the problem: `iommu=pt`, fewer RX queues
 1. Start TRex and the traffic in the GUI.
 2. On the Telemetry page, the RX drop rate and the errors must stay at approximately 0.
 3. On the host, `ctx_rx_pkts_dropped_wo_rds` must not increase.
+
+## The host network (DHCP) shows no data
+
+The card *Host network (DHCP)* on the **Server** page shows *no host network data on the
+host*, or the data is old.
+
+1. Make sure that the helper is installed on the TRex host and that its timer runs:
+   `systemctl is-active trex-host-netinfo.timer`. If not, refer to
+   [Install TRex, step 7](Install-TRex#step-7-optional-install-the-host-network-helper).
+2. Make sure that the helper finds the interfaces: `sudo trex-host-netinfo --print`.
+3. Make sure that the file is in the files folder of the TRex daemon:
+   `sudo ls -l /tmp/trex_files/host_netinfo.json`. The daemon reads only from this folder.
+   A reboot clears `/tmp`. The timer writes the file again after 15 s.
+4. Click **Refresh** on the card.
+
+If the TRex ports show *✖ not usable*, read the reason in the table:
+
+- *TRex uses this card with DPDK*: the host cannot keep a DHCP lease on a DPDK port. Use a
+  *Linux interface (af_packet)* port, or set the address in the TRex config.
+- *has no IPv4 address on the host*: Linux has no DHCP lease on the interface. Make sure that
+  the interface has a DHCP connection (for example in NetworkManager) and that a DHCP server
+  answers in the VLAN of the port.
+
+The warning *ARP flux* tells that two interfaces of the host are in the same subnet. Set
+`arp_ignore=1` and `arp_announce=2`
+([Install TRex, step 7](Install-TRex#use-the-dhcp-address-of-a-test-port-for-traffic)).
+
+## The time reference shows no NTP servers from DHCP
+
+The *Time reference* card shows *NTP servers from DHCP: none*.
+
+1. Make sure that the DHCP server sends option 42 (NTP servers) in the scope of the host.
+   On the host, NetworkManager shows the option: `nmcli -f DHCP4 device show <interface> |
+   grep ntp`. If only `requested_ntp_servers = 1` shows, the DHCP server does not send it.
+2. Make sure that the helper runs on the hosts (refer to the section above). For the GUI
+   host, the GUI reads `/run/trex-host-netinfo.json`.

@@ -48,3 +48,11 @@ The GUI starts TRex in ASTF mode (*Save and start*, or **Start ASTF**) or in STL
 To see the switch or the DUT that is connected to a port, set the **Neighbor (LLDP/CDP)**
 switch of the port to on. After approximately 30 s, the *Neighbors* table shows the device.
 Refer to [User guide: port names and neighbors](User-Guide#port-names-and-neighbors-lldpcdp).
+
+## Step 6. Optional: see the DHCP addresses of the host
+
+If the helper `trex-host-netinfo` is on the TRex host
+([Install TRex, step 7](Install-TRex#step-7-optional-install-the-host-network-helper)), the
+**Server** page shows the card *Host network (DHCP)*. It shows the IP address of each
+interface and tells if TRex can send with the DHCP address of a test port. Refer to
+[User guide: Host network (DHCP)](User-Guide#host-network-dhcp).
