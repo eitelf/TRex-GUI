@@ -1,5 +1,5 @@
 // Issue #8: ASTF servers — traffic card, library filtered to ASTF, flow counters and latency.
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import App from "../App";
@@ -237,5 +237,39 @@ describe("ASTF (#8)", () => {
     expect(within(lib).queryByText(/http_simple/)).not.toBeInTheDocument();
     expect(screen.getByText("Stateless")).toHaveClass("badge");
     expect(screen.queryByRole("region", { name: "Traffic ASTF" })).not.toBeInTheDocument();
+  });
+
+  it("keeps the ASTF form until the profile is cleared (#48)", async () => {
+    const st = { state: "streams" as const };
+    const bridge = await renderAstf([mine(0), mine(1)]);
+    let card = within(screen.getByRole("region", { name: "Traffic ASTF" }));
+    fireEvent.change(card.getByLabelText(/Profile file/), {
+      target: { value: "/opt/trex/astf/http_simple.py" },
+    });
+    fireEvent.change(card.getByLabelText(/Tunables/), { target: { value: "size=1" } });
+    fireEvent.change(card.getByLabelText(/^Multiplier/), { target: { value: "20" } });
+    fireEvent.change(card.getByLabelText("Latency (packets/s)"), { target: { value: "100" } });
+    fireEvent.click(card.getByLabelText(/No close/));
+    bridge.state.ports = [mine(0, st), mine(1, st)];
+    fireEvent.click(card.getByRole("button", { name: "Load profile" }));
+    await waitFor(() =>
+      expect(card.getByTestId("loaded-astf")).toHaveTextContent(
+        "Loaded: /opt/trex/astf/http_simple.py · tunables size=1",
+      ),
+    );
+    cleanup();
+    render(<App />);
+    card = within(await screen.findByRole("region", { name: "Traffic ASTF" }));
+    expect(card.getByLabelText(/Profile file/)).toHaveValue("/opt/trex/astf/http_simple.py");
+    expect(card.getByLabelText(/^Multiplier/)).toHaveValue("20");
+    expect(card.getByLabelText("Latency (packets/s)")).toHaveValue(100);
+    expect(card.getByLabelText(/No close/)).toBeChecked();
+    await waitFor(() => expect(card.getByRole("button", { name: "Clear profile" })).toBeEnabled());
+    bridge.state.ports = [mine(0), mine(1)];
+    fireEvent.click(card.getByRole("button", { name: "Clear profile" }));
+    await waitFor(() => expect(card.queryByTestId("loaded-astf")).not.toBeInTheDocument());
+    expect(card.getByLabelText(/Profile file/)).toHaveValue("");
+    expect(card.getByLabelText(/^Multiplier/)).toHaveValue("1");
+    expect(card.getByLabelText(/No close/)).not.toBeChecked();
   });
 });

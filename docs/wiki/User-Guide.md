@@ -278,6 +278,18 @@ cleared before the start*.
   only if no other port sends traffic.
 - **ASTF:** The GUI clears all counters, also the client and server flow counters.
 
+The traffic card keeps its values until you unload the profile (#48): the profile file, the
+tunables, the multiplier, the duration and the options. A page change (for example to
+**Telemetry**) or a reload of the browser does not change them. Below the profile buttons,
+the card shows the profile and the tunables that you loaded last (*Loaded: …*).
+
+- To unload the profile, click **Remove all streams** (STL) or **Clear profile** (ASTF). The
+  card then shows its default values again.
+- If the ports have no streams any more (for example after a TRex restart), the card shows
+  *not on TRex now*. Click **Load profile** again. The card keeps the values for this.
+- The browser keeps the values per server and per port group. A different browser does not
+  show them.
+
 > **NOTE:** While a test recording runs, the GUI does not clear the counters at the start. The
 > report uses the counters from the start of the recording. The **Logs** page shows *Counters
 > not cleared at start: a recording is running*.

@@ -1,5 +1,5 @@
 // Issue #7: STL traffic control; since #21 per port group (source + destination port).
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import App from "../App";
@@ -189,5 +189,54 @@ describe("STL traffic control per port group (#7, #21)", () => {
     await waitFor(() =>
       expect(bridge.callsTo("POST", "/traffic/remove-streams")[0]?.body).toEqual({ ports: [0, 1] }),
     );
+  });
+
+  it("keeps profile, tunables, multiplier and duration until the streams are removed (#48)", async () => {
+    const G = "loaded-Ports 0↔1";
+    const bridge = await renderWith([mine(0), mine(1)]);
+    let p = await panel();
+    fireEvent.change(p.getByLabelText(/Profile file/), { target: { value: "/p/udp.py" } });
+    fireEvent.change(p.getByLabelText(/Tunables/), { target: { value: "pps=1000\nsize=64" } });
+    fireEvent.change(p.getByLabelText(/^Multiplier/), { target: { value: "10kpps" } });
+    fireEvent.change(p.getByLabelText("Duration (s)"), { target: { value: "30" } });
+    bridge.state.ports = [
+      mine(0, { state: "streams", stream_count: 1 }),
+      mine(1, { state: "streams", stream_count: 1 }),
+    ];
+    fireEvent.click(p.getByRole("button", { name: "Load profile" }));
+    await waitFor(() =>
+      expect(p.getByTestId(G)).toHaveTextContent("Loaded: /p/udp.py · tunables pps=1000, size=64"),
+    );
+    // a page change (for example to Telemetry after Start) or a reload mounts the page again
+    cleanup();
+    render(<App />);
+    p = await panel();
+    expect(p.getByLabelText(/Profile file/)).toHaveValue("/p/udp.py");
+    expect(p.getByLabelText(/Tunables/)).toHaveValue("pps=1000\nsize=64");
+    expect(p.getByLabelText(/^Multiplier/)).toHaveValue("10kpps");
+    expect(p.getByLabelText("Duration (s)")).toHaveValue(30);
+    expect(p.getByTestId(G)).not.toHaveTextContent("not on TRex");
+    // the unload resets the form
+    bridge.state.ports = [mine(0), mine(1)];
+    fireEvent.click(p.getByRole("button", { name: "Remove all streams" }));
+    await waitFor(() => expect(p.queryByTestId(G)).not.toBeInTheDocument());
+    expect(p.getByLabelText(/Tunables/)).toHaveValue("");
+    expect(p.getByLabelText(/^Multiplier/)).toHaveValue("1");
+    expect(p.getByLabelText("Duration (s)")).toHaveValue(null);
+    expect(localStorage.getItem("trex-gui.traffic.srv1.stl.Ports 0↔1")).toBeNull();
+  });
+
+  it("tells when the loaded profile is not on TRex any more; bad stored fields take defaults (#48)", async () => {
+    localStorage.setItem(
+      "trex-gui.traffic.srv1.stl.Ports 0↔1",
+      JSON.stringify({ path: "/p/a.py", mult: 5, loaded: { path: "/p/a.py", tunables: "" } }),
+    );
+    await renderWith([mine(0), mine(1)]);
+    const p = await panel();
+    expect(p.getByTestId("loaded-Ports 0↔1")).toHaveTextContent(
+      "Loaded: /p/a.py · not on TRex now",
+    );
+    expect(p.getByLabelText(/Profile file/)).toHaveValue("/p/a.py");
+    expect(p.getByLabelText(/^Multiplier/)).toHaveValue("1"); // a number, not text: the default
   });
 });

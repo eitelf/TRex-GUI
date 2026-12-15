@@ -422,6 +422,7 @@ export default function App() {
                 {/* ASTF (#8): one profile for the whole server, no port groups */}
                 {astf && ports.length > 0 && (
                   <AstfTrafficPanel
+                    serverId={s.id}
                     ports={ports}
                     busy={busy}
                     onAcquireAll={() => run(ids, () => srv.acquire(allIds, false))}
@@ -453,6 +454,7 @@ export default function App() {
                   s.effective_port_groups.map((g) => (
                     <TrafficPanel
                       key={g.name}
+                      serverId={s.id}
                       group={g}
                       ports={ports}
                       names={portNames(s)}

@@ -3,7 +3,9 @@
 import { useId, useState } from "react";
 
 import type { AstfStartRequest, PortInfo, ProfileRequest } from "../api/types";
+import { trafficFormKey, useTrafficForm, type LoadedProfile } from "../lib/trafficForm";
 import { parseTunables, TunablesError } from "../lib/tunables";
+import { LoadedProfileNote } from "./LoadedProfileNote";
 import { OpenTelemetryOption } from "./OpenTelemetryOption";
 import { ProfileLibrary } from "./ProfileLibrary";
 
@@ -22,12 +24,37 @@ export function astfMult(text: string): number | null {
   return text.trim() !== "" && Number.isFinite(v) && v > 0 ? v : null;
 }
 
+/** The ASTF form of a server; it stays until the profile is cleared (#48). */
+interface AstfForm {
+  path: string;
+  tunables: string;
+  mult: string;
+  duration: string;
+  latency: string;
+  nc: boolean;
+  ipv6: boolean;
+  loaded: LoadedProfile | null;
+}
+
+const ASTF_DEFAULTS: AstfForm = {
+  path: "",
+  tunables: "",
+  mult: "1",
+  duration: "",
+  latency: "0",
+  nc: false,
+  ipv6: false,
+  loaded: null,
+};
+
 interface Props {
+  /** the server: the form is kept per server (#48) */
+  serverId: string;
   ports: PortInfo[];
   busy: boolean;
   onAcquireAll: () => void;
   onLoadProfile: (req: ProfileRequest) => Promise<boolean>;
-  onClearProfile: () => void;
+  onClearProfile: () => Promise<boolean>;
   onStart: (req: AstfStartRequest) => void;
   onStop: () => void;
   onUpdate: (mult: number) => void;
@@ -46,14 +73,19 @@ export function AstfTrafficPanel(props: Props) {
   const clientPorts = ports.filter((p) => p.port_id % 2 === 0).map((p) => p.port_id);
   const serverPorts = ports.filter((p) => p.port_id % 2 === 1).map((p) => p.port_id);
   const ids = useId();
-  const [path, setPath] = useState("");
-  const [tunables, setTunables] = useState("");
   const [tunablesError, setTunablesError] = useState<string | null>(null);
-  const [mult, setMult] = useState("1");
-  const [duration, setDuration] = useState("");
-  const [latency, setLatency] = useState("0");
-  const [nc, setNc] = useState(false);
-  const [ipv6, setIpv6] = useState(false);
+  const [form, update, reset] = useTrafficForm(
+    trafficFormKey(props.serverId, "astf"),
+    ASTF_DEFAULTS,
+  );
+  const { path, tunables, mult, duration, latency, nc, ipv6 } = form;
+  const setPath = (v: string) => update({ path: v });
+  const setTunables = (v: string) => update({ tunables: v });
+  const setMult = (v: string) => update({ mult: v });
+  const setDuration = (v: string) => update({ duration: v });
+  const setLatency = (v: string) => update({ latency: v });
+  const setNc = (v: boolean) => update({ nc: v });
+  const setIpv6 = (v: boolean) => update({ ipv6: v });
 
   const multValue = astfMult(mult);
   const latencyValue = Number(latency || 0);
@@ -80,11 +112,12 @@ export function AstfTrafficPanel(props: Props) {
       }
       throw e;
     }
-    await props.onLoadProfile({
+    const ok = await props.onLoadProfile({
       path: path.trim(),
       ports: ports.map((p) => p.port_id),
       tunables: parsed,
     });
+    if (ok) update({ loaded: { path: path.trim(), tunables: tunables.trim() } });
   }
 
   return (
@@ -161,11 +194,16 @@ export function AstfTrafficPanel(props: Props) {
             className="danger-outline"
             disabled={busy || !!why.clear}
             title={why.clear}
-            onClick={props.onClearProfile}
+            onClick={() =>
+              void props.onClearProfile().then((ok) => {
+                if (ok) reset(ASTF_DEFAULTS); // the unload: the form starts again (#48)
+              })
+            }
           >
             Clear profile
           </button>
         </div>
+        <LoadedProfileNote loaded={form.loaded} onTrex={phase !== "idle"} testId="loaded-astf" />
       </fieldset>
 
       <fieldset className="group">

@@ -3,7 +3,9 @@ import { useId, useState } from "react";
 import type { PortGroup, PortInfo, ProfileRequest, StartRequest } from "../api/types";
 import { groupDirections, groupPortIds, pairsText, txPorts } from "../lib/portGroups";
 import { allowed, reason, type Action } from "../lib/portRules";
+import { trafficFormKey, useTrafficForm, type LoadedProfile } from "../lib/trafficForm";
 import { parseTunables, TunablesError } from "../lib/tunables";
+import { LoadedProfileNote } from "./LoadedProfileNote";
 import { OpenTelemetryOption } from "./OpenTelemetryOption";
 import { ProfileLibrary } from "./ProfileLibrary";
 
@@ -28,7 +30,19 @@ function saveRecent(list: string[]): void {
 
 export { groupDirections, txPorts };
 
+/** The form of one port group; it stays until the streams are removed (#48). */
+interface StlForm {
+  path: string;
+  tunables: string;
+  mult: string;
+  duration: string;
+  force: boolean;
+  loaded: LoadedProfile | null;
+}
+
 interface Props {
+  /** the server: the form is kept per server and port group (#48) */
+  serverId: string;
   /** traffic always runs on a port group (source + destination), never on one port (#21) */
   group: PortGroup;
   /** all ports of the server */
@@ -38,7 +52,7 @@ interface Props {
   busy: boolean;
   onAcquire: (ids: number[]) => void;
   onLoadProfile: (req: ProfileRequest) => Promise<boolean>;
-  onRemoveStreams: (ids: number[]) => void;
+  onRemoveStreams: (ids: number[]) => Promise<boolean>;
   onStart: (req: StartRequest) => void;
   onStop: (ids: number[]) => void;
   onPause: (ids: number[]) => void;
@@ -58,12 +72,26 @@ export function TrafficPanel(props: Props) {
   const owned = missing.length === 0 && groupPorts.every((p) => p.acquired);
   const listId = useId(); // unique when several servers are shown (#18)
   const [recent, setRecent] = useState<string[]>(loadRecent);
-  const [path, setPath] = useState(recent[0] ?? "");
-  const [tunables, setTunables] = useState("");
   const [tunablesError, setTunablesError] = useState<string | null>(null);
-  const [mult, setMult] = useState("1");
-  const [duration, setDuration] = useState("");
-  const [force, setForce] = useState(false);
+  const defaults: StlForm = {
+    path: recent[0] ?? "",
+    tunables: "",
+    mult: "1",
+    duration: "",
+    force: false,
+    loaded: null,
+  };
+  const [form, update, reset] = useTrafficForm(
+    trafficFormKey(props.serverId, `stl.${group.name}`),
+    defaults,
+  );
+  const { path, tunables, mult, duration, force } = form;
+  const setPath = (v: string) => update({ path: v });
+  const setTunables = (v: string) => update({ tunables: v });
+  const setMult = (v: string) => update({ mult: v });
+  const setDuration = (v: string) => update({ duration: v });
+  const setForce = (v: boolean) => update({ force: v });
+  const onTrex = !groupPorts.every((p) => p.state === "idle");
 
   // Stop works on any running port of the group (#16); everything else needs both ports
   const targets = (a: Action) =>
@@ -95,6 +123,7 @@ export function TrafficPanel(props: Props) {
       directions: groupDirections(group),
     });
     if (ok) {
+      update({ loaded: { path: path.trim(), tunables: tunables.trim() } });
       const next = [path.trim(), ...recent.filter((r) => r !== path.trim())].slice(0, 10);
       setRecent(next);
       saveRecent(next);
@@ -198,11 +227,16 @@ export function TrafficPanel(props: Props) {
             className="danger-outline"
             disabled={!can("removeStreams")}
             title={why("removeStreams")}
-            onClick={() => props.onRemoveStreams(groupIds)}
+            onClick={() =>
+              void props.onRemoveStreams(groupIds).then((ok) => {
+                if (ok) reset(defaults); // the unload: the form starts again (#48)
+              })
+            }
           >
             Remove all streams
           </button>
         </div>
+        <LoadedProfileNote loaded={form.loaded} onTrex={onTrex} testId={`loaded-${group.name}`} />
       </fieldset>
 
       <fieldset className="group">

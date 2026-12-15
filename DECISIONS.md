@@ -1031,3 +1031,19 @@ Status values: `Accepted` · `Proposed` (awaiting user confirmation) · `Superse
 - **Rejected:** a "clear counters" checkbox (user: always); clearing during recordings
   (breaks the report); forcing the switch to Telemetry (user: an option); a separate
   Telemetry page per group (the filter on the existing page is enough).
+
+## D-042 — The traffic form stays until the profile is unloaded (#48)
+- **Date:** 2026-12-15 · **Status:** Accepted (user: "persistent until unloaded, with all
+  variables and multipliers")
+- **What:** the form of each STL port group (path, tunables, multiplier, duration, force) and
+  of each ASTF server (path, tunables, multiplier, duration, latency, no close, IPv6) is kept in
+  localStorage under `trex-gui.traffic.<server id>.stl.<group>` / `.astf`
+  (`lib/trafficForm.ts`). A page change (#44 opens Telemetry after Start) or a reload restores
+  it. The last successful load is stored too and shown as *Loaded: <path> · tunables …*.
+- **Unload = reset:** a successful **Remove all streams** (STL) / **Clear profile** (ASTF)
+  removes the stored form and shows the defaults. Stop does not unload.
+- **Not on TRex any more:** if all ports of the group are idle (e.g. TRex restarted), the note
+  says *not on TRex now* and the values stay for a new load; the GUI does not reload by itself.
+- **Per browser, not in the bridge:** like the other UI options (#44). The bridge keeps no
+  per-user form state. Stored fields are checked field by field; a missing or wrongly typed
+  field takes its default.

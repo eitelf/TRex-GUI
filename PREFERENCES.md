@@ -90,6 +90,9 @@ silently drifting.
 - **Fresh hosts need no manual setup; the GUI host manages it** (#42, 2026-12-11): when a
   feature needs a host setting (e.g. promiscuous mode for LLDP/CDP on af_packet ports), the
   GUI sets it via the TRex API where possible — documentation alone is not enough.
+- **Traffic forms stay until the profile is unloaded** (#48, 2026-12-15): profile, tunables,
+  multiplier and options survive page changes and reloads; only Remove all streams / Clear
+  profile resets them (D-042).
 
 ## Testing depth
 - Unit + contract tests on every push on Linux (multi-OS CI dropped 2026-12-01, D-024);
