@@ -72,3 +72,132 @@ TRex sends the traffic through other ports than you think. Examine these items:
 - Examine the path between the TRex ports. A slower link between two switches limits the
   rate (example: two 10G TRex ports on two switches with a 1G connection between them).
 - Give more cores to each port pair (step *CPU* of the TRex config).
+
+## High RX drop rate on a QLogic card (qlcnic): unicast frames do not arrive
+
+### Symptoms
+
+- Telemetry shows a high RX drop rate and errors that increase quickly on one or two ports.
+  The TX side and the switch counters are correct.
+- LLDP/CDP neighbors and ARP operate. Only unicast frames are lost.
+- The card is a QLogic converged network adapter with the Linux driver `qlcnic` (example:
+  QLE8362, ISP8324). The ports are *Linux interface (af_packet)* ports.
+
+### Examine the host
+
+1. Make sure that the counter `ctx_rx_pkts_dropped_wo_rds` increases while traffic runs:
+
+   ```bash
+   sudo ethtool -S <interface> | grep -E "mac_rx_frames|^ *rx_pkts|dropped_wo_rds"
+   ```
+
+   If `mac_rx_frames` increases, but `rx_pkts` does not and `dropped_wo_rds` increases by the
+   same quantity, the card gets the frames but drops them.
+2. Find the RX context that the driver got for each port:
+
+   ```bash
+   sudo dmesg | grep "Rx Context"
+   ```
+
+   Correct: the context number is the same as the PCI function number of the port
+   (`0000:82:00.0` has `Rx Context[0]`, `0000:82:00.1` has `Rx Context[1]`).
+   Incorrect: a different number, for example `Rx Context[16]` and `Rx Context[17]`.
+
+### Cause
+
+At boot, the `qlcnic` driver sometimes gets an incorrect RX context (for example 16 and 17).
+The firmware of the card sends unicast frames to the default contexts 0 and 1. These
+contexts have no receive buffers, thus the card drops all unicast frames
+(`dropped_wo_rds` = dropped without receive descriptors). Broadcast frames (ARP) and the
+multicast frames of LLDP and CDP go to the context of the driver. Thus these frames arrive,
+and the problem is not easy to see.
+
+The problem does not depend on the traffic rate. It also occurs in promiscuous mode.
+
+These changes do **not** solve the problem: `iommu=pt`, fewer RX queues
+(`ethtool -L <interface> rx 1`), no LRO, no RX checksum offload, and no `qla2xxx`/`qla4xxx`
+(FCoE/iSCSI) drivers.
+
+### Quick workaround (until the next reboot)
+
+1. In the GUI, click **Stop TRex**. TRex must not use the ports during this step.
+2. On the TRex host, load the driver again:
+
+   ```bash
+   sudo modprobe -r qlcnic && sleep 2 && sudo modprobe qlcnic
+   ```
+
+   > **CAUTION:** This step stops all interfaces of the `qlcnic` driver for some seconds. Do
+   > not do this step if the management interface of the host uses `qlcnic`.
+3. Make sure that `dmesg | grep "Rx Context"` shows the correct numbers (step 2 of
+   *Examine the host*).
+4. Start TRex in the GUI again.
+
+### Permanent solution: load the driver again at boot when necessary
+
+1. Find the PCI addresses of the ports: `ethtool -i <interface> | grep bus-info`.
+2. Make the file `/usr/local/sbin/qlcnic-rx-fix`. Put your PCI addresses in `PCI`:
+
+   ```sh
+   #!/bin/sh
+   # Load qlcnic again when the RX context of a port is not equal to its PCI function
+   # number. Then the firmware drops all unicast frames (ctx_rx_pkts_dropped_wo_rds).
+   PCI="0000:82:00.0 0000:82:00.1"
+   ok() {
+     for p in $PCI; do
+       f=${p##*.}
+       c=$(journalctl -k -b 0 -o cat | grep "qlcnic $p: Rx Context\[" | tail -1 |
+           sed 's/.*Rx Context\[\([0-9]*\)\].*/\1/')
+       [ -n "$c" ] || return 2
+       [ "$c" = "$f" ] || return 1
+     done
+   }
+   for t in 1 2 3; do
+     w=0; while ok; r=$?; [ $r -eq 2 ] && [ $w -lt 60 ]; do sleep 1; w=$((w+1)); done
+     [ $r -eq 0 ] && { echo "qlcnic RX contexts OK"; exit 0; }
+     echo "qlcnic RX context incorrect (try $t): load the driver again"
+     modprobe -r qlcnic; sleep 2; modprobe qlcnic; sleep 5
+   done
+   ok || { echo "qlcnic RX contexts still incorrect"; exit 1; }
+   ```
+
+3. Make the file `/etc/systemd/system/qlcnic-rx-fix.service`:
+
+   ```ini
+   [Unit]
+   Description=Load qlcnic again when its RX contexts are incorrect (unicast RX drops)
+   After=NetworkManager.service network.target
+   Before=trex-daemon.service
+
+   [Service]
+   Type=oneshot
+   ExecStart=/usr/local/sbin/qlcnic-rx-fix
+   RemainAfterExit=yes
+
+   [Install]
+   WantedBy=multi-user.target
+   ```
+
+4. Enable the service:
+
+   ```bash
+   sudo chmod 755 /usr/local/sbin/qlcnic-rx-fix
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now qlcnic-rx-fix.service
+   ```
+
+5. Reboot the host. Then make sure that the service operated correctly:
+
+   ```bash
+   journalctl -b -u qlcnic-rx-fix -o cat
+   sudo dmesg | grep "Rx Context"
+   ```
+
+   Example of a boot with the problem: the service shows *RX context incorrect (try 1)* and
+   then *qlcnic RX contexts OK*. `dmesg` shows contexts 16/17 and then contexts 0/1.
+
+### Make sure that the problem is solved
+
+1. Start TRex and the traffic in the GUI.
+2. On the Telemetry page, the RX drop rate and the errors must stay at approximately 0.
+3. On the host, `ctx_rx_pkts_dropped_wo_rds` must not increase.
