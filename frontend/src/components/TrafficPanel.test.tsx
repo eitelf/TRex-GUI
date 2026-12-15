@@ -226,6 +226,32 @@ describe("STL traffic control per port group (#7, #21)", () => {
     expect(localStorage.getItem("trex-gui.traffic.srv1.stl.Ports 0↔1")).toBeNull();
   });
 
+  it("input made while the unload runs stays; only the Loaded note goes (#48)", async () => {
+    localStorage.setItem(
+      "trex-gui.traffic.srv1.stl.Ports 0↔1",
+      JSON.stringify({ path: "/p/a.py", mult: "5", loaded: { path: "/p/a.py", tunables: "" } }),
+    );
+    const bridge = await renderWith([
+      mine(0, { state: "streams", stream_count: 1 }),
+      mine(1, { state: "streams", stream_count: 1 }),
+    ]);
+    const p = await panel();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const fetchNow = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes("/traffic/remove-streams")) await gate;
+      return fetchNow(input, init);
+    });
+    fireEvent.click(p.getByRole("button", { name: "Remove all streams" }));
+    fireEvent.change(p.getByLabelText(/Profile file/), { target: { value: "/p/next.py" } });
+    bridge.state.ports = [mine(0), mine(1)];
+    release();
+    await waitFor(() => expect(p.queryByTestId("loaded-Ports 0↔1")).not.toBeInTheDocument());
+    expect(p.getByLabelText(/Profile file/)).toHaveValue("/p/next.py");
+    expect(p.getByLabelText(/^Multiplier/)).toHaveValue("5");
+  });
+
   it("tells when the loaded profile is not on TRex any more; bad stored fields take defaults (#48)", async () => {
     localStorage.setItem(
       "trex-gui.traffic.srv1.stl.Ports 0↔1",

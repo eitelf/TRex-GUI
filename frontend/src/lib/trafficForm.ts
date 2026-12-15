@@ -56,11 +56,16 @@ function write(key: string, value: object | null): void {
   }
 }
 
-/** [form, update(patch), reset(to)]: reset removes the stored form (after an unload). */
+/**
+ * [form, update(patch), reset(to, from)]. reset is for the unload: if the form is still `from`
+ * (the form when the user clicked), it goes back to `to` and the stored copy is removed. If the
+ * user changed the form while the unload ran (for example picked the next profile), only the
+ * "loaded" record is cleared, so the new input stays.
+ */
 export function useTrafficForm<T extends { loaded: LoadedProfile | null }>(
   key: string,
   defaults: T,
-): [T, (patch: Partial<T>) => void, (to: T) => void] {
+): [T, (patch: Partial<T>) => void, (to: T, from: T) => void] {
   const [form, setForm] = useState<T>(() => readTrafficForm(key, defaults));
   const update = useCallback(
     (patch: Partial<T>) =>
@@ -72,10 +77,16 @@ export function useTrafficForm<T extends { loaded: LoadedProfile | null }>(
     [key],
   );
   const reset = useCallback(
-    (to: T) => {
-      write(key, null);
-      setForm(to);
-    },
+    (to: T, from: T) =>
+      setForm((f) => {
+        if (f === from) {
+          write(key, null);
+          return to;
+        }
+        const next = { ...f, loaded: null };
+        write(key, next);
+        return next;
+      }),
     [key],
   );
   return [form, update, reset];

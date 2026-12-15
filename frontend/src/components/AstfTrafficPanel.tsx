@@ -194,11 +194,12 @@ export function AstfTrafficPanel(props: Props) {
             className="danger-outline"
             disabled={busy || !!why.clear}
             title={why.clear}
-            onClick={() =>
+            onClick={() => {
+              const before = form;
               void props.onClearProfile().then((ok) => {
-                if (ok) reset(ASTF_DEFAULTS); // the unload: the form starts again (#48)
-              })
-            }
+                if (ok) reset(ASTF_DEFAULTS, before); // the unload: the form starts again (#48)
+              });
+            }}
           >
             Clear profile
           </button>

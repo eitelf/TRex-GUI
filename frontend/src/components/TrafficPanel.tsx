@@ -227,11 +227,12 @@ export function TrafficPanel(props: Props) {
             className="danger-outline"
             disabled={!can("removeStreams")}
             title={why("removeStreams")}
-            onClick={() =>
+            onClick={() => {
+              const before = form;
               void props.onRemoveStreams(groupIds).then((ok) => {
-                if (ok) reset(defaults); // the unload: the form starts again (#48)
-              })
-            }
+                if (ok) reset(defaults, before); // the unload: the form starts again (#48)
+              });
+            }}
           >
             Remove all streams
           </button>
