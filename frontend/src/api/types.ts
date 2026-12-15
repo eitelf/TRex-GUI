@@ -46,6 +46,8 @@ export interface ServerState {
   port_settings: Record<string, PortSettings>;
   effective_port_groups: PortGroup[];
   daemon?: DaemonSettings | null;
+  /** TRex runs with a different config than the saved one: restart to apply (#51) */
+  config_pending: boolean;
 }
 
 export interface PortSettings {
@@ -327,6 +329,9 @@ export interface DaemonStatus {
   command: string | null;
   /** gui / host / missing; null = not known (#41) */
   config: ConfigSource | null;
+  /** the config the running TRex uses: the GUI's pushed file or a host file (#51) */
+  running_config: "gui" | "host" | null;
+  running_trex_config: TrexConfig | null;
   checked_at: number;
 }
 

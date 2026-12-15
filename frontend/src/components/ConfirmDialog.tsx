@@ -4,11 +4,19 @@ interface Props {
   title: string;
   children: ReactNode;
   confirmLabel: string;
+  cancelLabel?: string;
   onConfirm: () => void;
   onCancel: () => void;
 }
 
-export function ConfirmDialog({ title, children, confirmLabel, onConfirm, onCancel }: Props) {
+export function ConfirmDialog({
+  title,
+  children,
+  confirmLabel,
+  cancelLabel = "Cancel",
+  onConfirm,
+  onCancel,
+}: Props) {
   const cancelRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     cancelRef.current?.focus();
@@ -24,7 +32,7 @@ export function ConfirmDialog({ title, children, confirmLabel, onConfirm, onCanc
         <div className="dialog-body">{children}</div>
         <div className="row end">
           <button type="button" ref={cancelRef} onClick={onCancel}>
-            Cancel
+            {cancelLabel}
           </button>
           <button type="button" className="danger" onClick={onConfirm}>
             {confirmLabel}

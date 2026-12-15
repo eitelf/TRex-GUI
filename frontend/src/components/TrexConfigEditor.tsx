@@ -39,7 +39,8 @@ interface Props {
   missing?: boolean;
   onClose: () => void;
   /** after Save; with `start`, the caller starts TRex in that mode */
-  onSaved: (start?: TrexMode) => void;
+  /** start: start TRex in this mode; restart: TRex runs, restart it to apply (#51) */
+  onSaved: (start?: TrexMode, restart?: boolean) => void;
 }
 
 function Help({ children }: { children: string }) {
@@ -172,13 +173,13 @@ export function TrexConfigEditor({ server, missing = false, onClose, onSaved }: 
     }
   }
 
-  async function save(start?: TrexMode) {
+  async function save(start?: TrexMode, restart = false) {
     if (!checked) return;
     setBusy(true);
     setError(null);
     try {
       await srv.setTrexConfig(checked.config);
-      onSaved(start);
+      onSaved(start, restart);
     } catch (e) {
       setError(explainError(e));
     } finally {
@@ -892,6 +893,16 @@ export function TrexConfigEditor({ server, missing = false, onClose, onSaved }: 
                   onClick={() => void save(modes[0])}
                 >
                   Save and start {modes[0]}
+                </button>
+              )}
+              {server.daemon_status?.reachable && server.daemon_status.running && (
+                <button
+                  type="button"
+                  disabled={busy || !checked || yamlText !== null || blocking}
+                  title="TRex reads its config only at the start: save, then restart TRex (asks first)"
+                  onClick={() => void save(undefined, true)}
+                >
+                  Save and restart {server.daemon_status.mode ?? modes[0]}
                 </button>
               )}
             </>

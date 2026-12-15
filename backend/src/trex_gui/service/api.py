@@ -36,7 +36,13 @@ from ..adapter import (
     TrexAdapter,
     TrexGuiError,
 )
-from ..adapter.daemon import DaemonSettings, DaemonStatus, TrexDaemon
+from ..adapter.daemon import (
+    DaemonSettings,
+    DaemonStatus,
+    DaemonUnreachableError,
+    TrexDaemon,
+    config_pending,
+)
 from ..adapter.errors import InvalidImportError
 from ..adapter.models import (
     AstfStartRequest,
@@ -197,6 +203,8 @@ class ServerState(ServerEntry):
     daemon_status: DaemonStatus | None = None
     # test recording in progress on this server (#31)
     recording: RecordingStatus | None = None
+    # the running TRex uses a different config than the saved one: restart to apply (#51)
+    config_pending: bool = False
 
 
 class DaemonStartBody(BaseModel):
@@ -327,6 +335,9 @@ def create_app(
             effective_port_groups=effective,
             daemon_status=daemon_cache.get(e.id) if e.daemon else None,
             recording=reports.active(e.id),
+            config_pending=config_pending(e.daemon.trex_config, daemon_cache.get(e.id))
+            if e.daemon
+            else False,
         )
 
     # --- TRex daemon (#30) -------------------------------------------------------------
@@ -1009,6 +1020,20 @@ def create_app(
             ]
         )
         return server_state(store.get(sid), sessions.connected())
+
+    @app.post("/api/servers/{sid}/daemon/restart", response_model=ServerState, responses=errors)
+    async def daemon_restart(sid: str, body: DaemonStartBody) -> ServerState:
+        """Stop TRex and start it again, for example to apply a changed TRex config (#51).
+        Like stop: this GUI disconnects first, all traffic stops and every session on TRex
+        ends. Mode: the given one, else the mode TRex runs in now, else the entry's mode."""
+        e = store.get(sid)
+        st = await refresh_daemon(e)
+        if not st.reachable:
+            raise DaemonUnreachableError(st.message or f"{e.name}: TRex daemon not reachable")
+        mode = body.mode or st.mode or (e.daemon.mode if e.daemon else "STL")
+        if st.running:
+            await daemon_stop(sid)
+        return await daemon_start(sid, DaemonStartBody(mode=mode, connect=body.connect))
 
     @app.get("/api/servers/{sid}/daemon/log", response_model=DaemonLog, responses=errors)
     async def daemon_log(sid: str) -> DaemonLog:

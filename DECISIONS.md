@@ -1073,3 +1073,23 @@ Status values: `Accepted` · `Proposed` (awaiting user confirmation) · `Superse
   DHCP server (2026-12-15) sends no option 42: the card says *none*.
 - The simulated ports report the driver `net_af_packet` (they behave like Linux-interface
   ports); FakeDaemon gives helper data (host name containing `nohostnet`: none).
+
+## D-044 — A config saved while TRex runs: notice and an asked restart, never automatic (#51)
+- **Date:** 2026-12-15 · **Status:** Accepted (user: "implement both")
+- **Problem:** TRex reads `trex_cfg.yaml` only at start. **Save** while TRex runs changed
+  nothing, and the Server page showed *Config: GUI* as if the change were active.
+- **No automatic restart:** a restart stops all traffic and ends every session on TRex
+  (also other users'), so it is always the user's choice.
+- **Detection:** `DaemonStatus.running_config` (gui/host) from the `--cfg` of the TRex command
+  line; for the GUI's pushed file (`/tmp/trex_files/trex_gui_cfg.yaml`) the daemon reads it
+  back (`get_file`) into `running_trex_config`. The bridge computes `ServerState.config_pending`
+  from the saved config and the cached status, so a save shows the notice at once, without a
+  daemon call. Pending: GUI file differs from the saved config, or the GUI config was removed,
+  or TRex runs with a host file while the GUI has a config. File not readable = not pending
+  (no notice for nothing). Works after a GUI restart and for TRex started elsewhere.
+- **Restart:** `POST /api/servers/{id}/daemon/restart` = stop (as Stop TRex: disconnect,
+  finish a recording) + start (mode: given, else the running mode, else the entry's), then
+  connect. UI: **Restart TRex** on the server row while pending, and **Save and restart** in
+  the editor while TRex runs; both ask first (*Later* keeps the notice).
+- **Not covered:** changes of the server entry's start options (cores, software, extra
+  arguments) also need a restart; the notice is about the TRex config only.

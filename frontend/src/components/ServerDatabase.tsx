@@ -71,6 +71,8 @@ export function ServerDatabase({ servers, shown, onChanged, onConnected, onFaile
   const [busy, setBusy] = useState<string | null>(null);
   const [starting, setStarting] = useState<{ id: string; mode: TrexMode } | null>(null);
   const [stopping, setStopping] = useState<ServerState | null>(null);
+  // restart TRex to apply a changed config (#51); saved: asked right after "Save and restart"
+  const [restarting, setRestarting] = useState<{ id: string; saved: boolean } | null>(null);
   const [log, setLog] = useState<{ server: string; text: string } | null>(null);
   // TRex platform config editor (#41); `missing`: opened because a start found no config
   const [configOf, setConfigOf] = useState<{ id: string; missing: boolean } | null>(null);
@@ -132,6 +134,14 @@ export function ServerDatabase({ servers, shown, onChanged, onConnected, onFaile
       setBusy(null);
       onChanged();
     }
+  };
+
+  // stop TRex, start it again in the mode it ran in, connect (#51)
+  const restart = async (s: ServerState) => {
+    const mode = s.daemon_status?.mode ?? s.daemon?.mode ?? "STL";
+    setStarting({ id: s.id, mode });
+    if (await act(s, () => api.server(s.id).daemonRestart(mode))) onConnected(s);
+    setStarting(null);
   };
 
   const showLog = async (s: ServerState) => {
@@ -237,6 +247,15 @@ export function ServerDatabase({ servers, shown, onChanged, onConnected, onFaile
                           {configText(s)}
                         </div>
                       )}
+                      {s.config_pending && (
+                        <div
+                          className="warn-text small"
+                          data-testid={`trex-config-pending-${s.name}`}
+                          title="TRex reads its config only at the start"
+                        >
+                          ▲ Config changed: restart TRex to apply
+                        </div>
+                      )}
                     </td>
                     <td>
                       {s.connected ? (
@@ -262,6 +281,16 @@ export function ServerDatabase({ servers, shown, onChanged, onConnected, onFaile
                               : `Start ${m}`}
                           </button>
                         ))}
+                      {s.daemon && s.daemon_status?.running && s.config_pending && (
+                        <button
+                          type="button"
+                          className="primary"
+                          disabled={busy === s.id}
+                          onClick={() => setRestarting({ id: s.id, saved: false })}
+                        >
+                          {starting?.id === s.id ? "Restarting…" : "Restart TRex"}
+                        </button>
+                      )}
                       {s.daemon && s.daemon_status?.running && (
                         <button
                           type="button"
@@ -382,6 +411,32 @@ export function ServerDatabase({ servers, shown, onChanged, onConnected, onFaile
         </section>
       ))}
 
+      {restarting &&
+        (() => {
+          const s = servers.find((x) => x.id === restarting.id);
+          if (!s) return null;
+          const mode = s.daemon_status?.mode ?? s.daemon?.mode ?? "STL";
+          return (
+            <ConfirmDialog
+              title={`Restart TRex on "${s.name}"?`}
+              confirmLabel="Restart TRex"
+              cancelLabel={restarting.saved ? "Later" : "Cancel"}
+              onCancel={() => setRestarting(null)}
+              onConfirm={() => {
+                setRestarting(null);
+                void restart(s);
+              }}
+            >
+              {restarting.saved && <p>The TRex config is saved. TRex uses it after a restart.</p>}
+              <p>
+                TRex stops and starts again in {mode} mode with the saved config. All traffic stops
+                and every session ends, also those of other users or tools. This GUI connects
+                again.
+              </p>
+            </ConfirmDialog>
+          );
+        })()}
+
       {stopping && (
         <ConfirmDialog
           title={`Stop TRex on "${stopping.name}"?`}
@@ -431,10 +486,11 @@ export function ServerDatabase({ servers, shown, onChanged, onConnected, onFaile
               server={s}
               missing={configOf.missing}
               onClose={() => setConfigOf(null)}
-              onSaved={(mode) => {
+              onSaved={(mode, restartNow) => {
                 setConfigOf(null);
                 onChanged();
                 if (mode) void start(s, mode);
+                if (restartNow) setRestarting({ id: s.id, saved: true });
               }}
             />
           );

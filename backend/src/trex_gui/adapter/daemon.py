@@ -98,6 +98,10 @@ class DaemonStatus(BaseModel):
     command: str | None = None
     # the platform config a start uses (#41): gui / host / missing; None = not known
     config: ConfigSource | None = None
+    # the config the running TRex uses (#51): gui = the pushed GUI file, host = a file of the
+    # host; None = not running or not known. running_trex_config: the pushed file, read back.
+    running_config: Literal["gui", "host"] | None = None
+    running_trex_config: TrexConfig | None = None
     checked_at: float = Field(default_factory=time.time)
 
 
@@ -109,6 +113,24 @@ class TrexDaemon(Protocol):
     def devices(self) -> list[NicInfo]: ...
     def host_config(self) -> HostTrexConfig: ...
     def host_network(self) -> HostNetwork: ...
+
+
+def cfg_of(command: str | None) -> str | None:
+    """The ``--cfg`` file of a TRex command line; None = TRex's default /etc/trex_cfg.yaml."""
+    m = re.search(r"(?:^|\s)--cfg(?:=|\s+)(\S+)", command or "")
+    return m.group(1) if m else None
+
+
+def config_pending(saved: TrexConfig | None, st: DaemonStatus | None) -> bool:
+    """#51: TRex runs with a different config than the next start uses (a restart applies
+    the saved one). Not known (file not read back) = not pending, to not ask for nothing."""
+    if st is None or not st.running or st.running_config is None:
+        return False
+    if st.running_config == "host":
+        return saved is not None
+    if st.running_trex_config is None:
+        return False
+    return saved != st.running_trex_config
 
 
 def mode_of(command: str | None) -> Mode | None:
@@ -206,6 +228,7 @@ class OfficialDaemon:
             version = (v or {}).get("Version") if isinstance(v, dict) else None
         except TrexGuiError:
             pass
+        source, used = self._running_config(command) if running else (None, None)
         return DaemonStatus(
             reachable=True,
             running=running,
@@ -215,7 +238,27 @@ class OfficialDaemon:
             version=version,
             command=command,
             config=self._config_source(),
+            running_config=source,
+            running_trex_config=used,
         )
+
+    def _running_config(
+        self, command: str | None
+    ) -> tuple[Literal["gui", "host"] | None, TrexConfig | None]:
+        """Which config the running TRex uses (#51): the GUI's pushed file (read back) or a
+        file of the host."""
+        if not command:
+            return None, None
+        path = cfg_of(command)
+        if path is None or path.rsplit("/", 1)[-1] != PUSHED_CFG:
+            return "host", None
+        try:
+            text = self._call("get_file", path)
+            if isinstance(text, bytes):
+                text = text.decode(errors="replace")
+            return "gui", parse_yaml(str(text or ""))
+        except TrexGuiError:  # not readable, or not a valid config any more
+            return "gui", None
 
     def _config_source(self) -> ConfigSource | None:
         """gui: the entry has a config (pushed at start). host/missing: the host's file. The

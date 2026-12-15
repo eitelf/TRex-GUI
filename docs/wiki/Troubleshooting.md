@@ -237,3 +237,14 @@ The *Time reference* card shows *NTP servers from DHCP: none*.
    grep ntp`. If only `requested_ntp_servers = 1` shows, the DHCP server does not send it.
 2. Make sure that the helper runs on the hosts (refer to the section above). For the GUI
    host, the GUI reads `/run/trex-host-netinfo.json`.
+
+## A change of the TRex config has no effect
+
+TRex reads its config only when it starts. **Save** keeps the config in the GUI, but the
+running TRex continues with its old config.
+
+1. On the **Server** page, find the notice *▲ Config changed: restart TRex to apply* in the
+   **TRex** column.
+2. Click **Restart TRex** and confirm. All traffic stops, and all sessions on TRex end.
+
+Refer to [User guide: Apply a change while TRex runs](User-Guide#apply-a-change-while-trex-runs).

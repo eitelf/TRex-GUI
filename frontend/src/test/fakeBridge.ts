@@ -80,6 +80,7 @@ export function serverState(over: Partial<ServerState> = {}): ServerState {
     daemon: null,
     daemon_status: null,
     recording: null,
+    config_pending: false,
     port_settings: {},
     effective_port_groups: [],
     ...over,
@@ -268,6 +269,22 @@ export function installFakeBridge(
       );
       return { json: withEffectiveGroups(find(id)!) };
     },
+    "POST /daemon/restart": (body, id) => {
+      const { mode, connect } = body as { mode: "STL" | "ASTF" | null; connect: boolean };
+      const s = find(id)!;
+      const m = mode ?? s.daemon_status?.mode ?? s.daemon?.mode ?? "STL";
+      state.servers = state.servers.map((x) =>
+        x.id === id
+          ? {
+              ...x,
+              config_pending: false,
+              daemon_status: daemonStatus({ running: true, mode: m, state: "Running" }),
+              ...(connect ? { connected: true, info: { ...SERVER, mode: m } } : {}),
+            }
+          : x,
+      );
+      return { json: withEffectiveGroups(find(id)!) };
+    },
     "POST /daemon/stop": (_b, id) => {
       state.servers = state.servers.map((x) =>
         x.id === id ? { ...x, connected: false, info: null, daemon_status: daemonStatus() } : x,
@@ -290,6 +307,7 @@ export function installFakeBridge(
               daemon_status: x.daemon_status
                 ? { ...x.daemon_status, config: config ? "gui" : null }
                 : x.daemon_status,
+              config_pending: !!x.daemon_status?.running, // #51: saved while TRex runs
             }
           : x,
       );
@@ -649,6 +667,8 @@ export function daemonStatus(over: Partial<DaemonStatus> = {}): DaemonStatus {
     version: "v3.08",
     command: null,
     config: "host",
+    running_config: null,
+    running_trex_config: null,
     checked_at: 1_700_000_000,
     ...over,
   };

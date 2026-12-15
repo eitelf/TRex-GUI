@@ -93,6 +93,8 @@ silently drifting.
 - **Host data the daemon cannot give comes from a small read-only helper on the host**
   (#49/#50, 2026-12-15): read through the daemon, never by SSH or commands from the GUI.
   The GUI tells per port if the host's DHCP address is usable and can apply it (D-043).
+- **Never restart TRex without asking** (#51, 2026-12-15): show that a saved config waits
+  for a restart and offer the restart with a confirmation (D-044).
 - **Traffic forms stay until the profile is unloaded** (#48, 2026-12-15): profile, tunables,
   multiplier and options survive page changes and reloads; only Remove all streams / Clear
   profile resets them (D-042).

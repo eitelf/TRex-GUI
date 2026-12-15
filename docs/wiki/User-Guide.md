@@ -151,6 +151,9 @@ The Server page then shows the TRex state: *Stopped*, *Running · STL*, *Running
 - **Start ASTF** and **Start STL** start TRex in that mode. Then the GUI connects. ASTF is
   the default (D-032).
 - **Stop TRex** stops TRex for all users. The GUI asks you before it stops TRex.
+- **Restart TRex** shows only when the TRex config changed while TRex runs (#51). It stops
+  TRex and starts it again in the same mode with the saved config. Then the GUI connects. The
+  GUI asks you before it restarts TRex.
 - **TRex log** shows the output of TRex.
 
 Thus you can keep and manage a server in the GUI when TRex does not run. To install the
@@ -189,7 +192,8 @@ To make a config, do these steps:
    connect port 0 to port 1, click **Fill loopback addresses**.
 5. **CPU**: set the cores for each port pair. Start with 1.
 6. **More**: set the prefix, the memory limit and the port bandwidth, if necessary.
-7. **Review**: check the YAML and the warnings. Click **Save**, or **Save and start**.
+7. **Review**: check the YAML and the warnings. Click **Save**. If TRex is stopped, you can
+   click **Save and start**. If TRex runs, you can click **Save and restart** (#51).
 
 Each step explains its settings. The GUI checks the config before it saves it. For example,
 TRex needs an even number of ports, and each port needs complete addresses.
@@ -200,6 +204,26 @@ TRex needs an even number of ports, and each port needs complete addresses.
 
 You can change the config at any time. Click **TRex config**. The editor opens at the
 review. Select a step to change it. The next start of TRex uses the change.
+
+### Apply a change while TRex runs
+
+TRex reads its config only when it starts. **Save** does not restart TRex, because a restart
+stops all traffic and ends every session on TRex, also the sessions of other users (#51).
+
+- **Save and restart STL/ASTF** saves the config. Then the GUI asks: *Restart TRex on
+  "<server>"?* Click **Restart TRex** to apply the config now, or **Later**.
+- After **Later** (or after **Save**), the **TRex** column shows *▲ Config changed: restart
+  TRex to apply* and the button **Restart TRex**. The notice stays until TRex starts with the
+  saved config.
+
+The GUI compares the saved config with the config of the running TRex. It reads the file that
+TRex uses back from the daemon. Thus the notice is also correct after a restart of the GUI.
+The notice also shows when TRex runs with the file of the host and the GUI has a config, or
+when you removed the GUI config.
+
+> **NOTE:** The notice is about the TRex config only. A change of the server entry (cores,
+> software mode, more TRex arguments) also needs a restart of TRex. The notice does not show
+> these changes.
 
 To save, import and export the config, use these functions:
 
@@ -226,6 +250,7 @@ The API has the same functions:
 | `GET /api/servers/{id}/trex-config/devices` | The network cards of the host |
 | `GET /api/servers/{id}/trex-config/host` | The config file on the host |
 | `PUT /api/servers/{id}/trex-config` | Save the config (`{"config": {...}}`), or remove it (`{"config": null}`) |
+| `POST /api/servers/{id}/daemon/restart` | Stop TRex and start it again (`{"mode": null, "connect": true}`; mode `null` = the mode that runs now) (#51) |
 | `GET /api/servers/{id}/trex-config/export` | The saved config as `trex_cfg.yaml` |
 | `POST /api/trex-config/check` | Check a config and make its YAML |
 | `POST /api/trex-config/parse` | Read a `trex_cfg.yaml` file (the file is the body) |

@@ -243,4 +243,45 @@ describe("TRex config editor (#41)", () => {
       expect(bridge.callsTo("PUT", "/trex-config")[0]?.body).toEqual({ config: null }),
     );
   });
+
+  it("saved while TRex runs: Save and restart asks; Later keeps a notice; Restart TRex (#51)", async () => {
+    const { bridge, row } = await renderWith({
+      connected: true,
+      daemon: { ...DAEMON, trex_config: LOOPBACK },
+      daemon_status: daemonStatus({ config: "gui", running: true, mode: "ASTF", state: "Running" }),
+    });
+    expect(row.queryByTestId("trex-config-pending-Lab A")).not.toBeInTheDocument();
+    expect(row.queryByRole("button", { name: "Restart TRex" })).not.toBeInTheDocument();
+    fireEvent.click(row.getByRole("button", { name: "TRex config" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "TRex config Lab A" }));
+    await waitFor(() => expect(dialog.getByLabelText("TRex config YAML")).toHaveTextContent("iface=trex0"));
+    expect(dialog.queryByRole("button", { name: /Save and start/ })).not.toBeInTheDocument();
+    fireEvent.click(dialog.getByRole("button", { name: "Save and restart ASTF" }));
+
+    // saved first, then asked: TRex restarts only on confirmation
+    const ask = within(await screen.findByRole("dialog", { name: 'Restart TRex on "Lab A"?' }));
+    expect(bridge.callsTo("PUT", "/trex-config")).toHaveLength(1);
+    expect(ask.getByText(/TRex uses it after a restart/)).toBeInTheDocument();
+    expect(ask.getByText(/in ASTF mode/)).toBeInTheDocument();
+    fireEvent.click(ask.getByRole("button", { name: "Later" }));
+    expect(bridge.callsTo("POST", "/daemon/restart")).toHaveLength(0);
+
+    // the notice stays until the restart
+    expect(await row.findByTestId("trex-config-pending-Lab A")).toHaveTextContent(
+      "Config changed: restart TRex to apply",
+    );
+    fireEvent.click(row.getByRole("button", { name: "Restart TRex" }));
+    const again = within(await screen.findByRole("dialog", { name: 'Restart TRex on "Lab A"?' }));
+    expect(again.queryByText(/TRex uses it after a restart/)).not.toBeInTheDocument();
+    fireEvent.click(again.getByRole("button", { name: "Restart TRex" }));
+    await waitFor(() =>
+      expect(bridge.callsTo("POST", "/daemon/restart")[0]?.body).toEqual({
+        mode: "ASTF",
+        connect: true,
+      }),
+    );
+    await waitFor(() =>
+      expect(row.queryByTestId("trex-config-pending-Lab A")).not.toBeInTheDocument(),
+    );
+  });
 });

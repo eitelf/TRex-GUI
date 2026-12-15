@@ -90,6 +90,9 @@ export function serverApi(id: string) {
     daemonStart: (mode?: TrexMode, connect = true) =>
       post<ServerState>(`${b}/daemon/start`, { mode: mode ?? null, connect }),
     daemonStop: () => post<ServerState>(`${b}/daemon/stop`),
+    // stop and start again, e.g. to apply a changed TRex config (#51)
+    daemonRestart: (mode?: TrexMode, connect = true) =>
+      post<ServerState>(`${b}/daemon/restart`, { mode: mode ?? null, connect }),
     daemonLog: () => request<{ log: string }>("GET", `${b}/daemon/log`),
     // TRex platform config (#41): the host's NICs and file; the GUI's own config
     nics: () => request<NicInfo[]>("GET", `${b}/trex-config/devices`),

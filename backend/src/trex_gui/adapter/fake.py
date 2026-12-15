@@ -698,6 +698,7 @@ class FakeAstfAdapter(FakeTrexAdapter):
 FAKE_TREX: dict[str, str | None] = {}
 # host -> the platform config (YAML) the last simulated start used (#41)
 FAKE_STARTED_CFG: dict[str, str] = {}
+FAKE_STARTED_SOURCE: dict[str, str] = {}  # host -> gui / host: the config of the start (#51)
 
 FAKE_HOST_CFG = """\
 - version: 2
@@ -812,6 +813,13 @@ class FakeDaemon:
         except DaemonUnreachableError as e:
             return DaemonStatus(reachable=False, message=e.message)
         mode = fake_trex_mode(self.host)
+        # #51: the config of the running TRex (unknown if it was not started by FakeDaemon)
+        source = FAKE_STARTED_SOURCE.get(self.host) if mode else None
+        used = None
+        if source == "gui":
+            from .trex_config import parse_yaml
+
+            used = parse_yaml(FAKE_STARTED_CFG[self.host])
         return DaemonStatus(
             reachable=True,
             running=mode is not None,
@@ -821,6 +829,8 @@ class FakeDaemon:
             version="v3.08",
             command=f"./t-rex-64 -i{' --astf' if mode == 'ASTF' else ''}" if mode else None,
             config=self._config_source(),
+            running_config=source,  # type: ignore[arg-type]
+            running_trex_config=used,
         )
 
     def _host_has_config(self) -> bool:
@@ -840,8 +850,10 @@ class FakeDaemon:
             raise DaemonError("TRex is already running; stop it first")
         if self.settings.trex_config is not None:
             FAKE_STARTED_CFG[self.host] = render_yaml(self.settings.trex_config)
+            FAKE_STARTED_SOURCE[self.host] = "gui"
         elif self._host_has_config():
             FAKE_STARTED_CFG[self.host] = FAKE_HOST_CFG
+            FAKE_STARTED_SOURCE[self.host] = "host"
         else:
             raise TrexConfigMissingError(
                 f"no TRex config on {self.host} (/etc/trex_cfg.yaml does not exist); "
