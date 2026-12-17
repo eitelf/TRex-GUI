@@ -427,6 +427,7 @@ def test_discovery_without_software_mode_says_why(monkeypatch):
 
 def test_other_service_mode_errors_still_raise(monkeypatch):
     import pytest
+
     from trex_gui.adapter import DiscoveryIdentity
     from trex_gui.adapter.errors import TrexGuiError
 
