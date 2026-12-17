@@ -76,6 +76,7 @@ class PortInfo(BaseModel):
     stream_count: int = 0
     # LLDP/CDP (#26): switched on for this port / actually running / why not / neighbors
     discovery: bool = False
+    discovery_available: bool = True  # False: not possible on this port (#52)
     discovery_active: bool = False
     discovery_note: str | None = None
     discovery_hint: str | None = None  # how to make discovery work, for a tooltip (#52)

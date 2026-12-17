@@ -42,6 +42,7 @@ from ..adapter.daemon import (
     DaemonUnreachableError,
     TrexDaemon,
     config_pending,
+    software_mode,
 )
 from ..adapter.errors import InvalidImportError
 from ..adapter.models import (
@@ -455,10 +456,12 @@ def create_app(
         if not sessions.is_connected(server_id):
             return
         e = store.get(server_id)
+        s = sessions.get(server_id)
+        # on the server's worker thread, like every adapter call (D-019)
+        await s.call(s.adapter.set_software_mode, software_mode(daemon_cache.get(server_id)))
         wanted = e.discovery_ports()
         if not wanted and server_id not in discovery_used:
             return
-        s = sessions.get(server_id)
         try:
             await s.call(s.adapter.sync_discovery, wanted, identity_of(e))
         except TrexGuiError as err:

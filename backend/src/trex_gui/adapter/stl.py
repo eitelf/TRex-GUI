@@ -322,6 +322,8 @@ class STLAdapter(TrexAdapter):
         self._api: Any = None
         self._config: ConnectionConfig | None = None
         self._disc = _DiscoveryState()
+        #: TRex runs with --software (from the daemon); None: not known (#52)
+        self._software_mode: bool | None = None
 
     # --- helpers ----------------------------------------------------------------------
     def _c(self) -> Any:
@@ -428,7 +430,11 @@ class STLAdapter(TrexAdapter):
                     state=getattr(port, "state", None),
                     service_mode=bool(port.is_service_mode_on()),
                     stream_count=len(streams or {}),
-                ).model_copy(update=self._disc.port_fields(pid))
+                ).model_copy(
+                    update=self._disc.port_fields(
+                        pid, self._discovery_possible(pid, info.get("driver"))
+                    )
+                )
             )
         return result
 
@@ -605,10 +611,14 @@ class STLAdapter(TrexAdapter):
         d = self._disc
         now = time.time()
         all_ports = self._all_ports()
+        unknown = [p for p in all_ports if p not in d.drivers]
+        if unknown:
+            for pid, info in zip(unknown, c.get_port_info(ports=unknown), strict=True):
+                d.drivers[pid] = str(info.get("driver") or "")
         wanted = {p for p in ports if p in all_ports}
         d.wanted, d.identity = wanted, identity
         for pid in all_ports:
-            if pid not in wanted:
+            if pid not in wanted or not self._discovery_possible(pid):
                 if pid in d.active or pid in d.note:
                     self._discovery_off([pid])
                 continue
@@ -625,12 +635,12 @@ class STLAdapter(TrexAdapter):
                         ports=[pid], enabled=False, filtered=True, mask=_NO_TCP_UDP_MASK
                     )
                 except Exception as e:
-                    # DPDK ports without --software (#52): TRex refuses filtered service mode
+                    # DPDK ports without --software (#52): TRex refuses filtered service mode.
+                    # Remember it until the next connection (a TRex restart reconnects).
                     if not _needs_software(e):
                         raise
-                    d.note[pid] = NEEDS_SOFTWARE_NOTE
-                    d.active.discard(pid)
-                    d.table.clear(pid)
+                    d.needs_software = True
+                    self._discovery_off([pid])
                     continue
                 # ASTF switches service mode for the whole server at once (#29)
                 d.by_us.update([pid] if self.service_mode_per_port else all_ports)
@@ -640,6 +650,21 @@ class STLAdapter(TrexAdapter):
         self._discovery_promisc()
         self._discovery_advertise(now)
         d.table.expire(now)
+
+    def set_software_mode(self, software: bool | None) -> None:
+        self._software_mode = software
+
+    def _discovery_possible(self, pid: int, driver: str | None = None) -> bool:
+        """LLDP/CDP needs filtered service mode. Linux interface (af_packet) ports always have
+        it; DPDK ports only when TRex runs with --software (#52). Not known (TRex not started
+        by the daemon): possible until TRex refuses it."""
+        d = self._disc
+        if driver is not None:
+            d.drivers[pid] = str(driver)
+        drv = d.drivers.get(pid)
+        if drv is None or drv == AF_PACKET_DRIVER:
+            return True  # af_packet: always; driver not read yet: assume yes
+        return not d.needs_software and self._software_mode is not False
 
     def _discovery_promisc(self) -> None:
         """Linux interface ports (#42): the multicast filter of the kernel drops LLDP/CDP before
@@ -785,8 +810,6 @@ NEEDS_SOFTWARE_HINT = (
     'NIC)". 2. Stop TRex and start it again (all traffic stops). Software mode sends all '
     "received frames through the CPU, thus the maximum packet rate is lower."
 )
-#: details on how to make discovery work, shown as a tooltip next to the short note (#52)
-DISCOVERY_HINTS = {NEEDS_SOFTWARE_NOTE: NEEDS_SOFTWARE_HINT}
 
 
 def _needs_software(exc: Exception) -> bool:
@@ -806,6 +829,8 @@ class _DiscoveryState:
         self.promisc_by_us: set[int] = set()  # af_packet ports set promiscuous by discovery
         self.promisc_checked: set[int] = set()
         self.note: dict[int, str] = {}
+        self.drivers: dict[int, str] = {}  # port driver, read once per connection
+        self.needs_software = False  # TRex refused filtered service mode (#52)
         self.advertised: dict[int, float] = {}
         self.fast: dict[int, int] = {}  # fast-start advertisements left per port
         self.capture_id: int | None = None
@@ -814,12 +839,22 @@ class _DiscoveryState:
         self.table = lldp.NeighborTable()
         self.interval = lldp.ADVERTISE_INTERVAL
 
-    def port_fields(self, pid: int) -> dict[str, Any]:
+    def port_fields(self, pid: int, available: bool = True) -> dict[str, Any]:
+        if not available:  # #52: switched off, whatever the stored setting is
+            return {
+                "discovery": False,
+                "discovery_available": False,
+                "discovery_active": False,
+                "discovery_note": NEEDS_SOFTWARE_NOTE,
+                "discovery_hint": NEEDS_SOFTWARE_HINT,
+                "neighbors": [],
+            }
         return {
             "discovery": pid in self.wanted,
+            "discovery_available": True,
             "discovery_active": pid in self.active,
             "discovery_note": self.note.get(pid),
-            "discovery_hint": DISCOVERY_HINTS.get(self.note.get(pid, "")),
+            "discovery_hint": None,
             "neighbors": [
                 NeighborInfo(**vars(n), last_seen=seen) for n, seen in self.table.get(pid)
             ],

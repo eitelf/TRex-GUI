@@ -102,10 +102,16 @@ port, management address, capabilities and platform.
 > service mode of TRex (D-023). Thus the test traffic continues, but the port counters also
 > count the discovery frames.
 
-When the function cannot operate on a port, the neighbor field shows the reason. If the
-field shows an ⓘ mark, put the mouse pointer on it (or move the keyboard focus to it) to
-see how to make the function operate. Example: on DPDK ports, TRex must run in software
-mode, else the field shows *not available* (see [Troubleshooting](Troubleshooting)).
+When the function cannot operate on a port, the neighbor field shows the reason.
+
+On DPDK ports, the function operates only when TRex runs in software mode. Else the switch
+is off and disabled, and the field shows *not available* with an ⓘ mark. Put the mouse
+pointer on the mark (or move the keyboard focus to it) to see how to make the function
+operate (see [Troubleshooting](Troubleshooting)). The GUI knows the software mode from the
+TRex command line of the daemon. When TRex was not started by the daemon, the GUI tries
+the function one time and shows *not available* when TRex refuses it.
+
+The *Neighbors* table is shown only when the function operates on one port or more.
 
 This function operates on STL and ASTF servers. On ASTF, TRex sets this mode for all ports
 together. Thus the mode stays on until you set the switch of the last port to off (D-026).

@@ -98,6 +98,8 @@ export interface PortInfo {
   stream_count: number;
   /** LLDP/CDP (#26): switched on / running / why not / neighbors */
   discovery: boolean;
+  /** false: discovery is not possible on this port (#52) */
+  discovery_available: boolean;
   discovery_active: boolean;
   discovery_note: string | null;
   /** how to make discovery work, for a tooltip (#52) */

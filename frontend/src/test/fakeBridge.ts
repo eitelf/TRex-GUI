@@ -111,6 +111,7 @@ export function port(id: number, over: Partial<PortInfo> = {}): PortInfo {
     src_ipv4: null,
     stream_count: 0,
     discovery: false,
+    discovery_available: true,
     discovery_active: false,
     discovery_note: null,
     discovery_hint: null,

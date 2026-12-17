@@ -109,6 +109,11 @@ class TrexAdapter(ABC):
         Called periodically by the bridge; adapters without discovery ignore it."""
         return None
 
+    def set_software_mode(self, software: bool | None) -> None:
+        """Tell the adapter if TRex runs with --software (from the daemon; None: not known).
+        DPDK ports can do LLDP/CDP only in software mode (#52)."""
+        return None
+
     #: TRex mode this adapter drives ("STL" or "ASTF")
     mode: str = "STL"
 

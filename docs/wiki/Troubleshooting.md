@@ -63,9 +63,9 @@ TRex sends the traffic through other ports than you think. Examine these items:
    mode*, do `sudo ip link set dev <interface> promisc on` on the host.
 5. On DPDK ports (for example `net_e1000_igb`, `net_ixgbe`), TRex must run in software mode
    (`--software`). Without it, TRex refuses the filtered service mode that the neighbor
-   function needs, and the neighbor field of the port shows *not available*. Put the mouse
-   pointer on the ⓘ mark (or move the keyboard focus to it) to see the details. Do these
-   steps:
+   function needs. The neighbor switch of the port is off and disabled, and the neighbor
+   field shows *not available*. Put the mouse pointer on the ⓘ mark (or move the keyboard
+   focus to it) to see the details. Do these steps:
    1. Edit the server and turn on **Software mode (--software, any NIC)**.
    2. Stop TRex and start it again (all traffic stops).
 

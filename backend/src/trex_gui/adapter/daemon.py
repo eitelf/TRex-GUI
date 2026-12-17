@@ -121,6 +121,14 @@ def cfg_of(command: str | None) -> str | None:
     return m.group(1) if m else None
 
 
+def software_mode(st: DaemonStatus | None) -> bool | None:
+    """#52: TRex runs with --software. None: not known (TRex not running or not started by
+    the daemon)."""
+    if st is None or not st.running or not st.command:
+        return None
+    return "--software" in st.command.split()
+
+
 def config_pending(saved: TrexConfig | None, st: DaemonStatus | None) -> bool:
     """#51: TRex runs with a different config than the next start uses (a restart applies
     the saved one). Not known (file not read back) = not pending, to not ask for nothing."""

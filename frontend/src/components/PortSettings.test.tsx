@@ -112,6 +112,10 @@ describe("port names and LLDP/CDP (#25, #26)", () => {
     expect(screen.getByTestId("neighbor-1")).toHaveTextContent(
       "acquire the port to run discovery",
     );
+    // #52: no neighbor list while discovery runs nowhere
+    expect(
+      screen.queryByRole("table", { name: "LLDP/CDP neighbors" }),
+    ).not.toBeInTheDocument();
     fireEvent.click(screen.getByLabelText("LLDP/CDP discovery on port 0"));
     await waitFor(() =>
       expect(bridge.callsTo("PUT", "/ports/0/settings")[0]?.body).toEqual({
@@ -158,42 +162,43 @@ describe("port names and LLDP/CDP (#25, #26)", () => {
     ).toBeInTheDocument();
   });
 
-  it("DPDK port without software mode: 'not available' with the details in a tooltip (#52)", async () => {
+  it("DPDK port without software mode: switch off and disabled, 'not available' with a tooltip, no neighbor list (#52)", async () => {
     const hint =
       'LLDP/CDP is not available on this DPDK port ... turn on "Software mode"';
+    const dpdk = {
+      discovery: false,
+      discovery_available: false,
+      discovery_note: "not available",
+      discovery_hint: hint,
+    };
     const bridge = await renderWith({
       servers: [serverState({ connected: true, info: SERVER })],
-      ports: [
-        mine(0, {
-          discovery: true,
-          discovery_note: "not available",
-          discovery_hint: hint,
-        }),
-        mine(1, {
-          discovery: true,
-          discovery_note: "not available",
-          discovery_hint: hint,
-        }),
-      ],
+      ports: [mine(0, dpdk), port(1, dpdk)], // owned or not: the same
     });
-    const cell = screen.getByTestId("neighbor-0");
-    expect(cell).toHaveTextContent("not available");
+    for (const id of [0, 1]) {
+      const cell = screen.getByTestId(`neighbor-${id}`);
+      expect(cell).toHaveTextContent("not available");
+      expect(cell).not.toHaveTextContent("acquire the port");
+      const box = screen.getByLabelText(`LLDP/CDP discovery on port ${id}`);
+      expect(box).not.toBeChecked();
+      expect(box).toBeDisabled();
+    }
     const tip = screen.getByTestId("neighbor-hint-0");
     expect(tip).toHaveAttribute("data-tip", hint);
     expect(tip).toHaveAccessibleName(hint);
     expect(tip).toHaveAttribute("tabindex", "0"); // reachable with the keyboard
     // no second (native) tooltip on the label
-    expect(cell.querySelector("label")).not.toHaveAttribute("title");
-    // a click on the mark does not switch discovery off
+    expect(
+      screen.getByTestId("neighbor-0").querySelector("label"),
+    ).not.toHaveAttribute("title");
+    // a click on the mark changes nothing
     fireEvent.click(tip);
-    expect(screen.getByLabelText("LLDP/CDP discovery on port 0")).toBeChecked();
     expect(bridge.callsTo("PUT", "/ports/0/settings")).toHaveLength(0);
-    // the neighbor table shows the same
-    const table = within(
-      screen.getByRole("table", { name: "LLDP/CDP neighbors" }),
-    );
-    expect(table.getAllByText("not available")).toHaveLength(2);
-    expect(table.getAllByRole("note")).toHaveLength(2);
+    // discovery is possible nowhere: no neighbor list
+    expect(
+      screen.queryByRole("table", { name: "LLDP/CDP neighbors" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("Neighbors (LLDP/CDP)")).not.toBeInTheDocument();
   });
 
   it("neighborText", () => {

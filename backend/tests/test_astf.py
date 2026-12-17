@@ -405,28 +405,75 @@ class TRexError(Exception):  # the name is what the adapter's error translation 
 class _StubNoSoftwareClient(_StubDiscoveryClient):
     software = False
 
+    tries = 0
+
     def set_service_mode(self, ports, enabled, filtered, mask=None):
+        self.tries += 1
         if filtered and not self.software:
             raise TRexError("TRex must be at --software mode for filtered service!")
         super().set_service_mode(ports, enabled, filtered, mask)
 
 
 def test_discovery_without_software_mode_says_why(monkeypatch):
+    """TRex not started by the daemon: try once; when TRex refuses, the ports show "not
+    available" (also when not acquired) until the next connection."""
     from trex_gui.adapter import DiscoveryIdentity, stl
 
     a = _astf_with_stub(monkeypatch)
-    c = a._client = _StubNoSoftwareClient()
-    a.sync_discovery([0, 1], DiscoveryIdentity())  # no error: each port tells the reason
-    ports = a._disc
-    assert ports.note == {0: stl.NEEDS_SOFTWARE_NOTE, 1: stl.NEEDS_SOFTWARE_NOTE}
-    assert ports.active == set() and c.pushed == [] and not getattr(c, "capturing", False)
-    fields = ports.port_fields(0)
+    c = a._client = _StubNoSoftwareClient()  # DPDK ports (driver not af_packet)
+    a.sync_discovery([0, 1], DiscoveryIdentity())  # no error
+    d = a._disc
+    assert d.needs_software and d.active == set() and d.note == {}
+    assert c.pushed == [] and not getattr(c, "capturing", False)
+    fields = d.port_fields(0, a._discovery_possible(0))
+    assert fields["discovery_available"] is False and fields["discovery"] is False
     assert fields["discovery_note"] == "not available"
     assert "Software mode" in fields["discovery_hint"]
-    c.software = True  # TRex restarted with --software: discovery starts, the note goes
+    assert c.tries == 1  # port 1 is not tried after port 0 was refused
+    a.sync_discovery([0, 1], DiscoveryIdentity())  # not tried again on every tick
+    assert c.tries == 1 and a._disc.note == {}
+    # TRex restarted with --software: the GUI connects again (new state), discovery starts
+    c.software = True
+    a._disc = stl._DiscoveryState()
     a.sync_discovery([0, 1], DiscoveryIdentity())
-    assert ports.note == {} and ports.active == {0, 1} and c.pushed
-    assert ports.port_fields(0)["discovery_hint"] is None
+    assert a._disc.active == {0, 1} and c.pushed
+    assert a._disc.port_fields(0, a._discovery_possible(0))["discovery_hint"] is None
+
+
+def test_daemon_says_no_software_mode_dpdk_ports_not_available(monkeypatch):
+    """#52: known from the daemon: no try at all, no "acquire the port" note."""
+    from trex_gui.adapter import DiscoveryIdentity
+
+    a = _astf_with_stub(monkeypatch)
+    c = a._client = _StubNoSoftwareClient()
+    a.set_software_mode(False)
+    a.sync_discovery([0, 1], DiscoveryIdentity())
+    assert c.tries == 0 and a._disc.note == {}
+    assert a._discovery_possible(0) is False
+    a.set_software_mode(True)
+    c.software = True
+    a.sync_discovery([0, 1], DiscoveryIdentity())
+    assert a._disc.active == {0, 1}
+
+
+def test_af_packet_ports_always_available(monkeypatch):
+    a = _astf_with_stub(monkeypatch)
+    a.set_software_mode(False)
+    assert a._discovery_possible(0, "net_af_packet") is True
+    assert a._discovery_possible(1, "net_e1000_igb") is False
+    assert a._discovery_possible(5) is True  # driver not known yet
+
+
+def test_software_mode_from_daemon_status():
+    from trex_gui.adapter.daemon import DaemonStatus, software_mode
+
+    def st(running, command):
+        return DaemonStatus(reachable=True, running=running, command=command)
+
+    assert software_mode(None) is None
+    assert software_mode(st(False, None)) is None
+    assert software_mode(st(True, "./_t-rex-64 -i --software --cfg x.yaml")) is True
+    assert software_mode(st(True, "./_t-rex-64 -i --cfg x.yaml")) is False
 
 
 def test_other_service_mode_errors_still_raise(monkeypatch):

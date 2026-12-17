@@ -112,7 +112,12 @@ export function PortsPanel(props: Props) {
   const ids = sel.map((p) => p.port_id);
   const allChecked = ports.length > 0 && sel.length === ports.length;
   const foreign = sel.filter((p) => p.owner && !p.acquired);
-  const withDiscovery = ports.filter((p) => p.discovery);
+  // #52: the neighbor list only when discovery runs on a port (not when it is off or
+  // not possible at all, e.g. DPDK ports without software mode)
+  const withDiscovery = ports.filter(
+    (p) => p.discovery && p.discovery_available,
+  );
+  const discoveryRuns = withDiscovery.some((p) => p.discovery_active);
 
   const toggle = (id: number) => {
     const next = new Set(selected);
@@ -257,17 +262,17 @@ export function PortsPanel(props: Props) {
                       <input
                         type="checkbox"
                         aria-label={`LLDP/CDP discovery on port ${p.port_id}`}
-                        checked={p.discovery}
-                        disabled={busy || !props.onDiscovery}
+                        checked={p.discovery && p.discovery_available}
+                        disabled={
+                          busy || !props.onDiscovery || !p.discovery_available
+                        }
                         onChange={(e) =>
                           props.onDiscovery?.(p.port_id, e.target.checked)
                         }
                       />
-                      {!p.discovery ? (
-                        <span className="muted">Off</span>
-                      ) : p.discovery_note ? (
-                        <span className="warn-text">
-                          {p.discovery_note}
+                      {!p.discovery_available ? (
+                        <span className="muted">
+                          {p.discovery_note ?? "not available"}
                           {p.discovery_hint && (
                             <InfoTip
                               text={p.discovery_hint}
@@ -275,6 +280,10 @@ export function PortsPanel(props: Props) {
                             />
                           )}
                         </span>
+                      ) : !p.discovery ? (
+                        <span className="muted">Off</span>
+                      ) : p.discovery_note ? (
+                        <span className="warn-text">{p.discovery_note}</span>
                       ) : p.neighbors.length === 0 ? (
                         <span className="muted">Listening…</span>
                       ) : (
@@ -337,7 +346,7 @@ export function PortsPanel(props: Props) {
         </table>
       </div>
 
-      {withDiscovery.length > 0 && (
+      {discoveryRuns && (
         <div className="neighbors">
           <h3 className="card-title">Neighbors (LLDP/CDP)</h3>
           <p className="card-note">
@@ -370,9 +379,6 @@ export function PortsPanel(props: Props) {
                           <td>{p.port_id}</td>
                           <td colSpan={8} className="muted">
                             {p.discovery_note ?? "No neighbor seen yet."}
-                            {p.discovery_note && p.discovery_hint && (
-                              <InfoTip text={p.discovery_hint} />
-                            )}
                           </td>
                         </tr>,
                       ]
