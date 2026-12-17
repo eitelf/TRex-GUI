@@ -61,6 +61,15 @@ TRex sends the traffic through other ports than you think. Examine these items:
    mode while the neighbor switch is on (D-039). Make sure that the interface shows
    `PROMISC`: `ip link show <interface>`. If the port shows a note *cannot set promiscuous
    mode*, do `sudo ip link set dev <interface> promisc on` on the host.
+5. On DPDK ports (for example `net_e1000_igb`, `net_ixgbe`), TRex must run in software mode
+   (`--software`). Without it, TRex refuses the filtered service mode that the neighbor
+   function needs, and the port shows the note *TRex must run in software mode for
+   LLDP/CDP*. Do these steps:
+   1. Edit the server and turn on **Software mode (--software, any NIC)**.
+   2. Stop TRex and start it again (all traffic stops).
+
+   Software mode sends all received frames through the CPU, so the maximum packet rate is
+   lower. Linux interface (af_packet) ports always run in software mode.
 
 > **NOTE:** `tcpdump` sets the interface to promiscuous mode. Thus `tcpdump` can show LLDP
 > and CDP frames that TRex does not get.

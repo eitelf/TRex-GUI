@@ -395,3 +395,46 @@ def test_astf_start_clears_the_counters_first(client, tmp_path):
     assert client.get(f"{base}/astf/stats").json()["client"]["connects"] < before
     msgs = [e["message"] for e in client.get("/api/events").json()]
     assert "Counters cleared before the start (all ports)" in msgs
+
+
+# --- #52: DPDK ports without --software: TRex refuses filtered service mode ----------------
+class TRexError(Exception):  # the name is what the adapter's error translation looks at
+    pass
+
+
+class _StubNoSoftwareClient(_StubDiscoveryClient):
+    software = False
+
+    def set_service_mode(self, ports, enabled, filtered, mask=None):
+        if filtered and not self.software:
+            raise TRexError("TRex must be at --software mode for filtered service!")
+        super().set_service_mode(ports, enabled, filtered, mask)
+
+
+def test_discovery_without_software_mode_says_why(monkeypatch):
+    from trex_gui.adapter import DiscoveryIdentity, stl
+
+    a = _astf_with_stub(monkeypatch)
+    c = a._client = _StubNoSoftwareClient()
+    a.sync_discovery([0, 1], DiscoveryIdentity())  # no error: each port tells the reason
+    ports = a._disc
+    assert ports.note == {0: stl.NEEDS_SOFTWARE_NOTE, 1: stl.NEEDS_SOFTWARE_NOTE}
+    assert ports.active == set() and c.pushed == [] and not getattr(c, "capturing", False)
+    c.software = True  # TRex restarted with --software: discovery starts, the note goes
+    a.sync_discovery([0, 1], DiscoveryIdentity())
+    assert ports.note == {} and ports.active == {0, 1} and c.pushed
+
+
+def test_other_service_mode_errors_still_raise(monkeypatch):
+    import pytest
+    from trex_gui.adapter import DiscoveryIdentity
+    from trex_gui.adapter.errors import TrexGuiError
+
+    class _Broken(_StubDiscoveryClient):
+        def set_service_mode(self, ports, enabled, filtered, mask=None):
+            raise TRexError("port is not owned")
+
+    a = _astf_with_stub(monkeypatch)
+    a._client = _Broken()
+    with pytest.raises(TrexGuiError):
+        a.sync_discovery([0], DiscoveryIdentity())

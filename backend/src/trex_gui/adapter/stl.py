@@ -620,7 +620,18 @@ class STLAdapter(TrexAdapter):
                 d.table.clear(pid)
                 continue
             if not (port.is_service_mode_on() or port.is_service_filtered_mode_on()):
-                c.set_service_mode(ports=[pid], enabled=False, filtered=True, mask=_NO_TCP_UDP_MASK)
+                try:
+                    c.set_service_mode(
+                        ports=[pid], enabled=False, filtered=True, mask=_NO_TCP_UDP_MASK
+                    )
+                except Exception as e:
+                    # DPDK ports without --software (#52): TRex refuses filtered service mode
+                    if not _needs_software(e):
+                        raise
+                    d.note[pid] = NEEDS_SOFTWARE_NOTE
+                    d.active.discard(pid)
+                    d.table.clear(pid)
+                    continue
                 # ASTF switches service mode for the whole server at once (#29)
                 d.by_us.update([pid] if self.service_mode_per_port else all_ports)
             d.active.add(pid)
@@ -766,6 +777,18 @@ class STLAdapter(TrexAdapter):
 AF_PACKET_DRIVER = "net_af_packet"
 
 _NO_TCP_UDP_MASK = 1  # trex.common.trex_client.NO_TCP_UDP_MASK
+
+NEEDS_SOFTWARE_NOTE = (
+    "TRex must run in software mode for LLDP/CDP on this port: turn on "
+    '"Software mode" in the server settings and restart TRex'
+)
+
+
+def _needs_software(exc: Exception) -> bool:
+    """TRex without --software refuses filtered service mode on DPDK ports (#52):
+    "TRex must be at --software mode for filtered service!"."""
+    text = str(exc).lower()
+    return "--software" in text and "filtered" in text
 
 
 class _DiscoveryState:
