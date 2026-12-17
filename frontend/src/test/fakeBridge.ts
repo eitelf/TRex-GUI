@@ -32,7 +32,10 @@ export interface Call {
   body: unknown;
 }
 
-type Handler = (body: unknown, server: string | null) => { status?: number; json?: unknown } | void;
+type Handler = (
+  body: unknown,
+  server: string | null,
+) => { status?: number; json?: unknown } | void;
 
 export const SERVER: ServerInfo = {
   host: "10.0.0.5",
@@ -50,7 +53,12 @@ export const SRV = "srv1";
 export function defaultPairs(portCount: number): PortGroup[] {
   const out: PortGroup[] = [];
   for (let i = 0; i + 1 < portCount; i += 2)
-    out.push({ name: `Ports ${i}\u2194${i + 1}`, src: [i], dst: [i + 1], bidirectional: true });
+    out.push({
+      name: `Ports ${i}\u2194${i + 1}`,
+      src: [i],
+      dst: [i + 1],
+      bidirectional: true,
+    });
   return out;
 }
 
@@ -59,7 +67,8 @@ export function withEffectiveGroups(s: ServerState): ServerState {
   return {
     ...s,
     effective_port_groups:
-      s.port_groups ?? (s.connected && s.info ? defaultPairs(s.info.port_count) : []),
+      s.port_groups ??
+      (s.connected && s.info ? defaultPairs(s.info.port_count) : []),
   };
 }
 
@@ -104,6 +113,7 @@ export function port(id: number, over: Partial<PortInfo> = {}): PortInfo {
     discovery: false,
     discovery_active: false,
     discovery_note: null,
+    discovery_hint: null,
     neighbors: [],
     ...over,
   };
@@ -122,7 +132,8 @@ export class FakeWebSocket {
   }
   /** Per-server messages default to the first server ("srv1") unless they name one. */
   push(msg: { type: string; server?: string; [k: string]: unknown }) {
-    const m = PER_SERVER.has(msg.type) && !msg.server ? { ...msg, server: SRV } : msg;
+    const m =
+      PER_SERVER.has(msg.type) && !msg.server ? { ...msg, server: SRV } : msg;
     this.onmessage?.({ data: JSON.stringify(m) });
   }
   close() {
@@ -130,7 +141,9 @@ export class FakeWebSocket {
   }
 }
 
-export function timeRefStatus(over: Partial<TimeRefStatus> = {}): TimeRefStatus {
+export function timeRefStatus(
+  over: Partial<TimeRefStatus> = {},
+): TimeRefStatus {
   return {
     source: "ntp",
     ok: true,
@@ -148,12 +161,20 @@ export function timeRefStatus(over: Partial<TimeRefStatus> = {}): TimeRefStatus 
 }
 
 export function installFakeBridge(
-  opts: { connected?: boolean; ports?: PortInfo[]; servers?: ServerState[] } = {},
+  opts: {
+    connected?: boolean;
+    ports?: PortInfo[];
+    servers?: ServerState[];
+  } = {},
 ) {
   const state = {
     servers: opts.servers ?? [
       opts.connected
-        ? serverState({ connected: true, info: SERVER, last_connected_at: 1_700_000_100 })
+        ? serverState({
+            connected: true,
+            info: SERVER,
+            last_connected_at: 1_700_000_100,
+          })
         : serverState(),
     ],
     ports: opts.ports ?? [port(0), port(1)],
@@ -164,7 +185,12 @@ export function installFakeBridge(
     astf: astfStats(),
     reports: [] as ReportInfo[],
     timeref: {
-      settings: { source: "none", ntp_server: null, ptp_socket: "/var/run/ptp4lro", ptp_domain: 0 },
+      settings: {
+        source: "none",
+        ntp_server: null,
+        ptp_socket: "/var/run/ptp4lro",
+        ptp_domain: 0,
+      },
       status: null,
     } as TimeRefInfo,
     dhcpNtp: [] as DhcpNtpServer[],
@@ -190,7 +216,12 @@ export function installFakeBridge(
     "GET /servers": () => ({ json: state.servers.map(withEffectiveGroups) }),
     "POST /servers": (body) => {
       const e = body as ServerState;
-      const created = serverState({ ...e, id: `new${nextId++}`, connected: false, info: null });
+      const created = serverState({
+        ...e,
+        id: `new${nextId++}`,
+        connected: false,
+        info: null,
+      });
       state.servers = [...state.servers, created];
       return { status: 201, json: created };
     },
@@ -201,11 +232,21 @@ export function installFakeBridge(
       const known = new Set(state.servers.map((x) => x.name.toLowerCase()));
       const added = names.filter((n) => !known.has(n.toLowerCase()));
       for (const n of added)
-        state.servers = [...state.servers, serverState({ id: `new${nextId++}`, name: n })];
-      return { json: { added, updated: names.filter((n) => known.has(n.toLowerCase())) } };
+        state.servers = [
+          ...state.servers,
+          serverState({ id: `new${nextId++}`, name: n }),
+        ];
+      return {
+        json: {
+          added,
+          updated: names.filter((n) => known.has(n.toLowerCase())),
+        },
+      };
     },
     "PUT /servers/:id": (body, id) => {
-      state.servers = state.servers.map((x) => (x.id === id ? { ...x, ...(body as object) } : x));
+      state.servers = state.servers.map((x) =>
+        x.id === id ? { ...x, ...(body as object) } : x,
+      );
       return { json: find(id) };
     },
     "DELETE /servers/:id": (_b, id) => {
@@ -214,7 +255,12 @@ export function installFakeBridge(
     "POST /connect": (_b, id) => {
       state.servers = state.servers.map((x) =>
         x.id === id
-          ? { ...x, connected: true, info: SERVER, last_connected_at: Date.now() / 1000 }
+          ? {
+              ...x,
+              connected: true,
+              info: SERVER,
+              last_connected_at: Date.now() / 1000,
+            }
           : x,
       );
       return { json: SERVER };
@@ -237,14 +283,22 @@ export function installFakeBridge(
         events: 0,
         actions: 0,
       };
-      state.servers = state.servers.map((x) => (x.id === id ? { ...x, recording } : x));
+      state.servers = state.servers.map((x) =>
+        x.id === id ? { ...x, recording } : x,
+      );
       return { status: 201, json: recording };
     },
     "POST /recording/stop": (_b, id) => {
       const s = find(id)!;
-      const r = reportInfo({ id: s.recording!.id, title: s.recording!.title, server_id: id! });
+      const r = reportInfo({
+        id: s.recording!.id,
+        title: s.recording!.title,
+        server_id: id!,
+      });
       state.reports = [r, ...state.reports];
-      state.servers = state.servers.map((x) => (x.id === id ? { ...x, recording: null } : x));
+      state.servers = state.servers.map((x) =>
+        x.id === id ? { ...x, recording: null } : x,
+      );
       return { json: r };
     },
     "GET /reports": () => ({ json: state.reports }),
@@ -254,7 +308,10 @@ export function installFakeBridge(
     },
     "GET /daemon": (_b, id) => ({ json: find(id)?.daemon_status }),
     "POST /daemon/start": (body, id) => {
-      const { mode, connect } = body as { mode: "STL" | "ASTF" | null; connect: boolean };
+      const { mode, connect } = body as {
+        mode: "STL" | "ASTF" | null;
+        connect: boolean;
+      };
       const s = find(id)!;
       const m = mode ?? s.daemon?.mode ?? "STL";
       const status = daemonStatus({ running: true, mode: m, state: "Running" });
@@ -263,14 +320,19 @@ export function installFakeBridge(
           ? {
               ...x,
               daemon_status: status,
-              ...(connect ? { connected: true, info: { ...SERVER, mode: m } } : {}),
+              ...(connect
+                ? { connected: true, info: { ...SERVER, mode: m } }
+                : {}),
             }
           : x,
       );
       return { json: withEffectiveGroups(find(id)!) };
     },
     "POST /daemon/restart": (body, id) => {
-      const { mode, connect } = body as { mode: "STL" | "ASTF" | null; connect: boolean };
+      const { mode, connect } = body as {
+        mode: "STL" | "ASTF" | null;
+        connect: boolean;
+      };
       const s = find(id)!;
       const m = mode ?? s.daemon_status?.mode ?? s.daemon?.mode ?? "STL";
       state.servers = state.servers.map((x) =>
@@ -278,8 +340,14 @@ export function installFakeBridge(
           ? {
               ...x,
               config_pending: false,
-              daemon_status: daemonStatus({ running: true, mode: m, state: "Running" }),
-              ...(connect ? { connected: true, info: { ...SERVER, mode: m } } : {}),
+              daemon_status: daemonStatus({
+                running: true,
+                mode: m,
+                state: "Running",
+              }),
+              ...(connect
+                ? { connected: true, info: { ...SERVER, mode: m } }
+                : {}),
             }
           : x,
       );
@@ -287,11 +355,20 @@ export function installFakeBridge(
     },
     "POST /daemon/stop": (_b, id) => {
       state.servers = state.servers.map((x) =>
-        x.id === id ? { ...x, connected: false, info: null, daemon_status: daemonStatus() } : x,
+        x.id === id
+          ? {
+              ...x,
+              connected: false,
+              info: null,
+              daemon_status: daemonStatus(),
+            }
+          : x,
       );
       return { json: withEffectiveGroups(find(id)!) };
     },
-    "GET /daemon/log": () => ({ json: { log: "Starting TRex v3.08 please wait ...\n" } }),
+    "GET /daemon/log": () => ({
+      json: { log: "Starting TRex v3.08 please wait ...\n" },
+    }),
     // TRex platform config (#41)
     "GET /trex-config/devices": () => ({ json: NICS }),
     "GET /trex-config/host": () => ({
@@ -322,17 +399,27 @@ export function installFakeBridge(
       if (text.includes("bad"))
         return {
           status: 422,
-          json: { code: "invalid_trex_config", message: "interfaces: TRex needs at least 2 ports" },
+          json: {
+            code: "invalid_trex_config",
+            message: "interfaces: TRex needs at least 2 ports",
+          },
         };
-      return { json: { config: PARSED_CFG, yaml: fakeYaml(PARSED_CFG), warnings: [] } };
+      return {
+        json: { config: PARSED_CFG, yaml: fakeYaml(PARSED_CFG), warnings: [] },
+      };
     },
     "PUT /port-groups": (body, id) => {
       const groups = (body as { groups: PortGroup[] | null }).groups;
-      state.servers = state.servers.map((x) => (x.id === id ? { ...x, port_groups: groups } : x));
+      state.servers = state.servers.map((x) =>
+        x.id === id ? { ...x, port_groups: groups } : x,
+      );
       return { json: withEffectiveGroups(find(id)!) };
     },
     "PUT /ports/:port/settings": (body, id) => {
-      const { port: pid, ...changes } = body as { port: number; name?: string | null };
+      const { port: pid, ...changes } = body as {
+        port: number;
+        name?: string | null;
+      };
       state.servers = state.servers.map((x) => {
         if (x.id !== id) return x;
         const cur = x.port_settings[pid] ?? { name: null, discovery: false };
@@ -345,7 +432,9 @@ export function installFakeBridge(
       });
       return { json: withEffectiveGroups(find(id)!) };
     },
-    "GET /ports": (_b, id) => ({ json: (id && state.portsBy[id]) ?? state.ports }),
+    "GET /ports": (_b, id) => ({
+      json: (id && state.portsBy[id]) ?? state.ports,
+    }),
     "GET /events": () => ({ json: state.events }),
     // time reference (#39): NTP answers with a +12.5 ms offset of the GUI clock
     "GET /timeref": () => ({ json: state.timeref }),
@@ -353,7 +442,10 @@ export function installFakeBridge(
       const settings = body as TimeRefInfo["settings"];
       state.timeref = {
         settings,
-        status: settings.source === "none" ? null : timeRefStatus({ source: settings.source }),
+        status:
+          settings.source === "none"
+            ? null
+            : timeRefStatus({ source: settings.source }),
       };
       return { json: state.timeref };
     },
@@ -394,7 +486,11 @@ export function installFakeBridge(
     // per-port routes (#25): the handler gets the port number in the body as "port"
     const pm = path.match(/^\/ports\/(\d+)\/settings$/);
     const rm = path.match(/^\/reports\/([^/]+)$/); // /reports/{id} (#31)
-    const route = pm ? `${method} /ports/:port/settings` : rm ? `${method} /reports/:id` : key;
+    const route = pm
+      ? `${method} /ports/:port/settings`
+      : rm
+        ? `${method} /reports/:id`
+        : key;
     const h = handlers.get(key) ?? handlers.get(route) ?? defaults[route];
     const routeBody = pm
       ? { ...(body as object), port: Number(pm[1]) }
@@ -421,7 +517,9 @@ export function installFakeBridge(
     callsTo: (method: string, path: string, server?: string) =>
       calls.filter(
         (c) =>
-          c.method === method && c.path === path && (server === undefined || c.server === server),
+          c.method === method &&
+          c.path === path &&
+          (server === undefined || c.server === server),
       ),
     ws: () => FakeWebSocket.instances.at(-1),
   };
@@ -431,7 +529,10 @@ export function apiError(status: number, code: string, message: string) {
   return () => ({ status, json: { code, message } });
 }
 
-export function portStats(port_id: number | null, over: Partial<PortStats> = {}): PortStats {
+export function portStats(
+  port_id: number | null,
+  over: Partial<PortStats> = {},
+): PortStats {
   return {
     port_id,
     opackets: 0,
@@ -453,7 +554,11 @@ export function portStats(port_id: number | null, over: Partial<PortStats> = {})
 }
 
 /** A stats snapshot where port 0 sends `pps` and port 1 receives it (loopback). */
-export function snapshot(t: number, pps: number, over: Partial<StatsSnapshot> = {}): StatsSnapshot {
+export function snapshot(
+  t: number,
+  pps: number,
+  over: Partial<StatsSnapshot> = {},
+): StatsSnapshot {
   const p0 = portStats(0, {
     tx_pps: pps,
     tx_bps: pps * 512,
@@ -502,7 +607,12 @@ export const CATALOG: ProfileCatalog = {
   sources: [
     { label: "TRex examples", path: "/opt/trex/stl", count: 3, error: null },
     { label: "Custom: /profiles", path: "/profiles", count: 1, error: null },
-    { label: "TRex ASTF examples", path: "/opt/trex/astf", count: 1, error: null },
+    {
+      label: "TRex ASTF examples",
+      path: "/opt/trex/astf",
+      count: 1,
+      error: null,
+    },
   ],
   profiles: [
     {
@@ -623,10 +733,18 @@ export const NICS: NicInfo[] = [
   nic("0000:01:00.0", "eno1", "igb", { active: true }),
   nic("0000:03:00.0", "ens3f0", "i40e"),
   nic("0000:03:00.1", "ens3f1", "i40e"),
-  nic("0000:82:00.0", "enp130s0f0", "qlcnic", { dpdk_supported: null, numa: 1 }),
+  nic("0000:82:00.0", "enp130s0f0", "qlcnic", {
+    dpdk_supported: null,
+    numa: 1,
+  }),
 ];
 
-function nic(pci: string, iface: string, driver: string, over: Partial<NicInfo> = {}): NicInfo {
+function nic(
+  pci: string,
+  iface: string,
+  driver: string,
+  over: Partial<NicInfo> = {},
+): NicInfo {
   return {
     pci,
     interface: iface,

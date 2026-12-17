@@ -80,7 +80,8 @@ export interface ServerInfo {
   dp_core_count: number | null;
 }
 
-export type PortState = "idle" | "streams" | "transmitting" | "paused" | "unknown";
+export type PortState =
+  "idle" | "streams" | "transmitting" | "paused" | "unknown";
 
 export interface PortInfo {
   port_id: number;
@@ -99,6 +100,8 @@ export interface PortInfo {
   discovery: boolean;
   discovery_active: boolean;
   discovery_note: string | null;
+  /** how to make discovery work, for a tooltip (#52) */
+  discovery_hint: string | null;
   neighbors: NeighborInfo[];
 }
 

@@ -778,10 +778,15 @@ AF_PACKET_DRIVER = "net_af_packet"
 
 _NO_TCP_UDP_MASK = 1  # trex.common.trex_client.NO_TCP_UDP_MASK
 
-NEEDS_SOFTWARE_NOTE = (
-    "TRex must run in software mode for LLDP/CDP on this port: turn on "
-    '"Software mode" in the server settings and restart TRex'
+NEEDS_SOFTWARE_NOTE = "not available"
+NEEDS_SOFTWARE_HINT = (
+    "LLDP/CDP is not available on this DPDK port, because TRex does not run in software "
+    'mode. To use it: 1. Edit the server and turn on "Software mode (--software, any '
+    'NIC)". 2. Stop TRex and start it again (all traffic stops). Software mode sends all '
+    "received frames through the CPU, thus the maximum packet rate is lower."
 )
+#: details on how to make discovery work, shown as a tooltip next to the short note (#52)
+DISCOVERY_HINTS = {NEEDS_SOFTWARE_NOTE: NEEDS_SOFTWARE_HINT}
 
 
 def _needs_software(exc: Exception) -> bool:
@@ -814,6 +819,7 @@ class _DiscoveryState:
             "discovery": pid in self.wanted,
             "discovery_active": pid in self.active,
             "discovery_note": self.note.get(pid),
+            "discovery_hint": DISCOVERY_HINTS.get(self.note.get(pid, "")),
             "neighbors": [
                 NeighborInfo(**vars(n), last_seen=seen) for n, seen in self.table.get(pid)
             ],

@@ -1,13 +1,25 @@
 // Issues #25 and #26: manual port names and LLDP/CDP discovery in the ports table.
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import App from "../App";
-import type { NeighborInfo } from "../api/types";
-import { installFakeBridge, port, SERVER, serverState } from "../test/fakeBridge";
+import type { NeighborInfo, PortInfo } from "../api/types";
+import {
+  installFakeBridge,
+  port,
+  SERVER,
+  serverState,
+} from "../test/fakeBridge";
 import { neighborText } from "./PortsPanel";
 
-const mine = (id: number) => port(id, { acquired: true, owner: "me" });
+const mine = (id: number, o: Partial<PortInfo> = {}) =>
+  port(id, { acquired: true, owner: "me", ...o });
 
 function nbr(over: Partial<NeighborInfo> = {}): NeighborInfo {
   return {
@@ -27,7 +39,11 @@ function nbr(over: Partial<NeighborInfo> = {}): NeighborInfo {
 }
 
 async function renderWith(opts: Parameters<typeof installFakeBridge>[0] = {}) {
-  const bridge = installFakeBridge({ connected: true, ports: [mine(0), mine(1)], ...opts });
+  const bridge = installFakeBridge({
+    connected: true,
+    ports: [mine(0), mine(1)],
+    ...opts,
+  });
   render(<App />);
   await screen.findByTestId("state-0");
   return bridge;
@@ -47,25 +63,38 @@ describe("port names and LLDP/CDP (#25, #26)", () => {
       target: { value: " to DUT eth1 " },
     });
     fireEvent.click(
-      within(screen.getByRole("table", { name: "Port list" })).getByRole("button", {
-        name: "Save",
+      within(screen.getByRole("table", { name: "Port list" })).getByRole(
+        "button",
+        {
+          name: "Save",
+        },
+      ),
+    );
+    await waitFor(() =>
+      expect(bridge.callsTo("PUT", "/ports/1/settings")[0]?.body).toEqual({
+        name: "to DUT eth1",
       }),
     );
-    await waitFor(() =>
-      expect(bridge.callsTo("PUT", "/ports/1/settings")[0]?.body).toEqual({ name: "to DUT eth1" }),
+    expect(await screen.findByTestId("port-name-1")).toHaveTextContent(
+      "to DUT eth1",
     );
-    expect(await screen.findByTestId("port-name-1")).toHaveTextContent("to DUT eth1");
-    expect(screen.getByTestId("group-summary-Ports 0\u21941")).toHaveTextContent(
-      "destination 1 (to DUT eth1)",
-    );
+    expect(
+      screen.getByTestId("group-summary-Ports 0\u21941"),
+    ).toHaveTextContent("destination 1 (to DUT eth1)");
     const groups = within(screen.getByRole("region", { name: "Port groups" }));
-    expect(groups.getByTestId("group-Ports 0\u21941")).toHaveTextContent("1 (to DUT eth1)");
+    expect(groups.getByTestId("group-Ports 0\u21941")).toHaveTextContent(
+      "1 (to DUT eth1)",
+    );
     // clearing the name
     fireEvent.click(screen.getByRole("button", { name: "Rename port 1" }));
-    fireEvent.change(screen.getByLabelText("Name of port 1"), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("Name of port 1"), {
+      target: { value: "" },
+    });
     fireEvent.submit(screen.getByLabelText("Name of port 1"));
     await waitFor(() =>
-      expect(bridge.callsTo("PUT", "/ports/1/settings")[1]?.body).toEqual({ name: null }),
+      expect(bridge.callsTo("PUT", "/ports/1/settings")[1]?.body).toEqual({
+        name: null,
+      }),
     );
   });
 
@@ -74,13 +103,20 @@ describe("port names and LLDP/CDP (#25, #26)", () => {
       servers: [serverState({ connected: true, info: SERVER })],
       ports: [
         mine(0),
-        port(1, { discovery: true, discovery_note: "acquire the port to run discovery" }),
+        port(1, {
+          discovery: true,
+          discovery_note: "acquire the port to run discovery",
+        }),
       ],
     });
-    expect(screen.getByTestId("neighbor-1")).toHaveTextContent("acquire the port to run discovery");
+    expect(screen.getByTestId("neighbor-1")).toHaveTextContent(
+      "acquire the port to run discovery",
+    );
     fireEvent.click(screen.getByLabelText("LLDP/CDP discovery on port 0"));
     await waitFor(() =>
-      expect(bridge.callsTo("PUT", "/ports/0/settings")[0]?.body).toEqual({ discovery: true }),
+      expect(bridge.callsTo("PUT", "/ports/0/settings")[0]?.body).toEqual({
+        discovery: true,
+      }),
     );
     // the bridge reports neighbors on the next ports update
     bridge.ws()!.push({
@@ -92,27 +128,80 @@ describe("port names and LLDP/CDP (#25, #26)", () => {
           discovery_active: true,
           neighbors: [
             nbr(),
-            nbr({ protocol: "CDP", platform: "cisco C9300", management_address: null }),
+            nbr({
+              protocol: "CDP",
+              platform: "cisco C9300",
+              management_address: null,
+            }),
           ],
         },
-        port(1, { discovery: true, discovery_note: "acquire the port to run discovery" }),
+        port(1, {
+          discovery: true,
+          discovery_note: "acquire the port to run discovery",
+        }),
       ],
     });
     await waitFor(() =>
-      expect(screen.getByTestId("neighbor-0")).toHaveTextContent("sw-core-1 · Gi1/0/12 LLDPCDP"),
+      expect(screen.getByTestId("neighbor-0")).toHaveTextContent(
+        "sw-core-1 · Gi1/0/12 LLDPCDP",
+      ),
     );
-    const table = within(screen.getByRole("table", { name: "LLDP/CDP neighbors" }));
+    const table = within(
+      screen.getByRole("table", { name: "LLDP/CDP neighbors" }),
+    );
     expect(table.getByTestId("nbr-0-LLDP")).toHaveTextContent(
       /sw-core-1.*Gi1\/0\/12.*uplink to TRex.*192\.168\.1\.2.*bridge, router.*Cisco IOS XE/,
     );
     expect(table.getByTestId("nbr-0-CDP")).toHaveTextContent("cisco C9300");
-    expect(table.getByText("acquire the port to run discovery")).toBeInTheDocument();
+    expect(
+      table.getByText("acquire the port to run discovery"),
+    ).toBeInTheDocument();
+  });
+
+  it("DPDK port without software mode: 'not available' with the details in a tooltip (#52)", async () => {
+    const hint =
+      'LLDP/CDP is not available on this DPDK port ... turn on "Software mode"';
+    const bridge = await renderWith({
+      servers: [serverState({ connected: true, info: SERVER })],
+      ports: [
+        mine(0, {
+          discovery: true,
+          discovery_note: "not available",
+          discovery_hint: hint,
+        }),
+        mine(1, {
+          discovery: true,
+          discovery_note: "not available",
+          discovery_hint: hint,
+        }),
+      ],
+    });
+    const cell = screen.getByTestId("neighbor-0");
+    expect(cell).toHaveTextContent("not available");
+    const tip = screen.getByTestId("neighbor-hint-0");
+    expect(tip).toHaveAttribute("data-tip", hint);
+    expect(tip).toHaveAccessibleName(hint);
+    expect(tip).toHaveAttribute("tabindex", "0"); // reachable with the keyboard
+    // no second (native) tooltip on the label
+    expect(cell.querySelector("label")).not.toHaveAttribute("title");
+    // a click on the mark does not switch discovery off
+    fireEvent.click(tip);
+    expect(screen.getByLabelText("LLDP/CDP discovery on port 0")).toBeChecked();
+    expect(bridge.callsTo("PUT", "/ports/0/settings")).toHaveLength(0);
+    // the neighbor table shows the same
+    const table = within(
+      screen.getByRole("table", { name: "LLDP/CDP neighbors" }),
+    );
+    expect(table.getAllByText("not available")).toHaveLength(2);
+    expect(table.getAllByRole("note")).toHaveLength(2);
   });
 
   it("neighborText", () => {
     expect(neighborText(nbr())).toBe("sw-core-1 · Gi1/0/12");
-    expect(neighborText(nbr({ system_name: null, port_id: null, port_description: null }))).toBe(
-      "00:11:22:33:aa:bb",
-    );
+    expect(
+      neighborText(
+        nbr({ system_name: null, port_id: null, port_description: null }),
+      ),
+    ).toBe("00:11:22:33:aa:bb");
   });
 });

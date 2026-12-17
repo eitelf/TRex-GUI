@@ -78,6 +78,7 @@ class PortInfo(BaseModel):
     discovery: bool = False
     discovery_active: bool = False
     discovery_note: str | None = None
+    discovery_hint: str | None = None  # how to make discovery work, for a tooltip (#52)
     neighbors: list[NeighborInfo] = Field(default_factory=list)
 
 

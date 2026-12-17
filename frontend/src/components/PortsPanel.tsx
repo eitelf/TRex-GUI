@@ -5,6 +5,7 @@ import { formatSpeed } from "../lib/format";
 import { roleOf } from "../lib/portGroups";
 import { allowed, reason } from "../lib/portRules";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { InfoTip } from "./InfoTip";
 
 interface Props {
   ports: PortInfo[];
@@ -57,7 +58,9 @@ function NameCell({
   if (draft === null)
     return (
       <span className="name-cell">
-        <span data-testid={`port-name-${port}`}>{name ?? <span className="muted">—</span>}</span>
+        <span data-testid={`port-name-${port}`}>
+          {name ?? <span className="muted">—</span>}
+        </span>
         <button
           type="button"
           className="link-button"
@@ -118,7 +121,11 @@ export function PortsPanel(props: Props) {
     onSelect(next);
   };
 
-  const btn = (label: string, action: Parameters<typeof allowed>[0], onClick: () => void) => (
+  const btn = (
+    label: string,
+    action: Parameters<typeof allowed>[0],
+    onClick: () => void,
+  ) => (
     <button
       type="button"
       onClick={onClick}
@@ -134,7 +141,9 @@ export function PortsPanel(props: Props) {
       <div className="card-head">
         <h2>Ports</h2>
         <div className="row">
-          {btn(all ? "Acquire all" : "Acquire", "acquire", () => props.onAcquire(ids, false))}
+          {btn(all ? "Acquire all" : "Acquire", "acquire", () =>
+            props.onAcquire(ids, false),
+          )}
           <button
             type="button"
             className="danger-outline"
@@ -143,15 +152,22 @@ export function PortsPanel(props: Props) {
           >
             {all ? "Force acquire all…" : "Force acquire…"}
           </button>
-          {btn(all ? "Release all" : "Release", "release", () => props.onRelease(ids))}
-          {btn("Service mode on", "serviceMode", () => props.onServiceMode(ids, true))}
-          {btn("Service mode off", "serviceMode", () => props.onServiceMode(ids, false))}
+          {btn(all ? "Release all" : "Release", "release", () =>
+            props.onRelease(ids),
+          )}
+          {btn("Service mode on", "serviceMode", () =>
+            props.onServiceMode(ids, true),
+          )}
+          {btn("Service mode off", "serviceMode", () =>
+            props.onServiceMode(ids, false),
+          )}
         </div>
       </div>
       {all && (
         <p className="muted small" data-testid="astf-ports-note">
-          ASTF runs on the whole server: TRex acquires and releases all ports together (one
-          ASTF context per server), so single ports can't be picked. Acquire all ports or none.
+          ASTF runs on the whole server: TRex acquires and releases all ports
+          together (one ASTF context per server), so single ports can't be
+          picked. Acquire all ports or none.
         </p>
       )}
       <div className="table-wrap">
@@ -165,7 +181,11 @@ export function PortsPanel(props: Props) {
                     aria-label="Select all ports"
                     checked={allChecked}
                     onChange={() =>
-                      onSelect(allChecked ? new Set() : new Set(ports.map((p) => p.port_id)))
+                      onSelect(
+                        allChecked
+                          ? new Set()
+                          : new Set(ports.map((p) => p.port_id)),
+                      )
                     }
                   />
                 </th>
@@ -190,7 +210,9 @@ export function PortsPanel(props: Props) {
               return (
                 <tr
                   key={p.port_id}
-                  className={!all && selected.has(p.port_id) ? "selected" : undefined}
+                  className={
+                    !all && selected.has(p.port_id) ? "selected" : undefined
+                  }
                 >
                   {!all && (
                     <td>
@@ -226,28 +248,45 @@ export function PortsPanel(props: Props) {
                           : `Destination ← ${r.partner}`}
                   </td>
                   <td data-testid={`neighbor-${p.port_id}`}>
-                    <label className="check discovery-switch" title={p.discovery_note ?? undefined}>
+                    <label
+                      className="check discovery-switch"
+                      title={
+                        (!p.discovery_hint && p.discovery_note) || undefined
+                      }
+                    >
                       <input
                         type="checkbox"
                         aria-label={`LLDP/CDP discovery on port ${p.port_id}`}
                         checked={p.discovery}
                         disabled={busy || !props.onDiscovery}
-                        onChange={(e) => props.onDiscovery?.(p.port_id, e.target.checked)}
+                        onChange={(e) =>
+                          props.onDiscovery?.(p.port_id, e.target.checked)
+                        }
                       />
                       {!p.discovery ? (
                         <span className="muted">Off</span>
                       ) : p.discovery_note ? (
-                        <span className="warn-text">{p.discovery_note}</span>
+                        <span className="warn-text">
+                          {p.discovery_note}
+                          {p.discovery_hint && (
+                            <InfoTip
+                              text={p.discovery_hint}
+                              testId={`neighbor-hint-${p.port_id}`}
+                            />
+                          )}
+                        </span>
                       ) : p.neighbors.length === 0 ? (
                         <span className="muted">Listening…</span>
                       ) : (
                         <span>
                           {neighborText(p.neighbors[0])}{" "}
-                          {[...new Set(p.neighbors.map((n) => n.protocol))].map((proto) => (
-                            <span key={proto} className="tag">
-                              {proto}
-                            </span>
-                          ))}
+                          {[...new Set(p.neighbors.map((n) => n.protocol))].map(
+                            (proto) => (
+                              <span key={proto} className="tag">
+                                {proto}
+                              </span>
+                            ),
+                          )}
                         </span>
                       )}
                     </label>
@@ -265,13 +304,18 @@ export function PortsPanel(props: Props) {
                     {p.acquired && <span className="tag">you</span>}
                   </td>
                   <td>
-                    <span className={`state state-${p.state}`} data-testid={`state-${p.port_id}`}>
+                    <span
+                      className={`state state-${p.state}`}
+                      data-testid={`state-${p.port_id}`}
+                    >
                       {STATE_LABEL[p.state]}
                     </span>
                   </td>
                   <td>{p.service_mode ? "On" : "Off"}</td>
                   <td data-testid={`streams-${p.port_id}`}>
-                    {!p.acquired && p.stream_count === 0 && p.state !== "idle" ? (
+                    {!p.acquired &&
+                    p.stream_count === 0 &&
+                    p.state !== "idle" ? (
                       <span title="Owned by another session: TRex only shares stream details with the port owner">
                         ?
                       </span>
@@ -297,10 +341,11 @@ export function PortsPanel(props: Props) {
         <div className="neighbors">
           <h3 className="card-title">Neighbors (LLDP/CDP)</h3>
           <p className="card-note">
-            Ports with discovery on listen for LLDP and CDP and advertise themselves (port number
-            and name, this server's name) every 30 s. TRex needs to own the port, which runs in its
-            filtered service mode; test traffic keeps running, and the discovery frames show up in
-            the port counters.
+            Ports with discovery on listen for LLDP and CDP and advertise
+            themselves (port number and name, this server's name) every 30 s.
+            TRex needs to own the port, which runs in its filtered service mode;
+            test traffic keeps running, and the discovery frames show up in the
+            port counters.
           </p>
           <div className="table-wrap">
             <table aria-label="LLDP/CDP neighbors">
@@ -325,6 +370,9 @@ export function PortsPanel(props: Props) {
                           <td>{p.port_id}</td>
                           <td colSpan={8} className="muted">
                             {p.discovery_note ?? "No neighbor seen yet."}
+                            {p.discovery_note && p.discovery_hint && (
+                              <InfoTip text={p.discovery_hint} />
+                            )}
                           </td>
                         </tr>,
                       ]
@@ -346,9 +394,13 @@ export function PortsPanel(props: Props) {
                           <td>{n.management_address ?? "—"}</td>
                           <td>{n.capabilities.join(", ") || "—"}</td>
                           <td>
-                            {[n.platform, n.system_description].filter(Boolean).join(" · ") || "—"}
+                            {[n.platform, n.system_description]
+                              .filter(Boolean)
+                              .join(" · ") || "—"}
                           </td>
-                          <td>{new Date(n.last_seen * 1000).toLocaleTimeString()}</td>
+                          <td>
+                            {new Date(n.last_seen * 1000).toLocaleTimeString()}
+                          </td>
                         </tr>
                       )),
                 )}
@@ -369,8 +421,8 @@ export function PortsPanel(props: Props) {
           }}
         >
           <p>
-            This takes ports {ids.join(", ")} away from their current owner and may stop traffic
-            someone else is running.
+            This takes ports {ids.join(", ")} away from their current owner and
+            may stop traffic someone else is running.
           </p>
           {foreign.length > 0 && (
             <ul>

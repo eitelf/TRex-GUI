@@ -420,9 +420,13 @@ def test_discovery_without_software_mode_says_why(monkeypatch):
     ports = a._disc
     assert ports.note == {0: stl.NEEDS_SOFTWARE_NOTE, 1: stl.NEEDS_SOFTWARE_NOTE}
     assert ports.active == set() and c.pushed == [] and not getattr(c, "capturing", False)
+    fields = ports.port_fields(0)
+    assert fields["discovery_note"] == "not available"
+    assert "Software mode" in fields["discovery_hint"]
     c.software = True  # TRex restarted with --software: discovery starts, the note goes
     a.sync_discovery([0, 1], DiscoveryIdentity())
     assert ports.note == {} and ports.active == {0, 1} and c.pushed
+    assert ports.port_fields(0)["discovery_hint"] is None
 
 
 def test_other_service_mode_errors_still_raise(monkeypatch):
